@@ -18,6 +18,9 @@ four-cornered panel. This is called a "surface of revolution".
     cone        : outline (r_b, h_s) -> (R, z0)          -> a funnel
     domes       : points on a circular arc               -> a cap
 
+The bottom dome of an Intze tank RISES UP into the tank from the bottom ring
+(it works like an arch under the water's weight).
+
 Dome geometry: a dome of base radius a and rise h is part of a sphere of
 radius Rs = (a^2 + h^2) / (2h). A point at angle phi from the top sits at
 radius Rs*sin(phi) and height Rs*cos(phi) - (Rs - h) above the dome's base.
@@ -99,14 +102,15 @@ def build_scene(inputs, out):
     h_s = inputs.staging_height_m
     n = inputs.num_columns
     col_r = out.staging_column_diameter_mm / 2000.0
-    r_b = out.cone_bottom_diameter_m / 2
+    r_b = out.cone_bottom_diameter_m / 2        # bottom ring radius; the columns stand on this circle
+    g_w, g_d = [v / 1000 for v in out.bottom_ring_girder_mm]
 
     # Heights, stacked from the ground up, exactly as the engine assumes:
-    cone_height = (R - r_b) * math.tan(math.radians(inputs.cone_angle_deg))
-    z_cone_bottom = h_s                         # cone starts on top of the staging
+    cone_height = out.cone_height_m
+    z_cone_bottom = h_s + g_d                   # columns carry the bottom ring girder; the cone starts on it
     z0 = z_cone_bottom + cone_height            # cylinder starts on top of the cone
     wall_h = out.cylindrical_wall_height_m      # includes free board
-    water_h = wall_h - inputs.free_board_m
+    water_h = wall_h - out.free_board_m
     z_top = z0 + wall_h
 
     parts = []
@@ -121,25 +125,31 @@ def build_scene(inputs, out):
         polys = []
         for k in range(n):
             a = 2 * math.pi * k / n
-            polys += box(R * math.cos(a), R * math.sin(a), side, -0.5, 0.0)
+            polys += box(r_b * math.cos(a), r_b * math.sin(a), side, -0.5, 0.0)
         add("Isolated footings", GROUND, 1.0, polys, f"{n} footings, side {side:.2f} m")
     else:
-        raft_r = max(out.foundation_size_m / 2, R + col_r + 0.8)
-        add("Raft foundation", GROUND, 1.0, revolve([(0, 0.0), (raft_r, 0.0)]) + revolve([(raft_r, 0.0), (raft_r, -0.5)]),
-            f"Raft, equivalent diameter {out.foundation_size_m:.2f} m (extent drawn schematically)")
+        if out.foundation_size_m < 2 * r_b:     # ring raft along the column circle
+            r_in, r_out = max(r_b - out.foundation_size_m / 2, 0.0), r_b + out.foundation_size_m / 2
+        else:                                   # full circular raft
+            r_in, r_out = 0.0, out.foundation_size_m / 2
+        add("Raft foundation", GROUND, 1.0, revolve([(r_in, 0.0), (r_out, 0.0)]) + revolve([(r_out, 0.0), (r_out, -0.5)]),
+            f"Raft, {out.foundation_size_m:.2f} m")
 
-    # Staging columns (on the pitch circle; the engine takes pitch circle = tank diameter)
+    # Staging columns, on the bottom ring circle
     polys = []
     for k in range(n):
         a = 2 * math.pi * k / n
-        polys += column(R * math.cos(a), R * math.sin(a), col_r, 0.0, h_s)
+        polys += column(r_b * math.cos(a), r_b * math.sin(a), col_r, 0.0, h_s)
     add("Staging columns", CONCRETE_DARK, 1.0, polys, f"{n} columns, diameter {out.staging_column_diameter_mm:.0f} mm")
 
     # Bottom dome, cone, ring beam, wall, top dome
-    add("Bottom dome", CONCRETE, 1.0, revolve(dome_outline(r_b, out.bottom_dome_rise_m, z_cone_bottom, upward=False)),
-        f"thickness {out.bottom_dome_thickness_mm:.0f} mm")
+    add("Bottom ring girder", CONCRETE_DARK, 1.0, revolve([(r_b - g_w / 2, h_s), (r_b + g_w / 2, h_s)])
+        + revolve([(r_b + g_w / 2, h_s), (r_b + g_w / 2, h_s + g_d)]) + revolve([(r_b - g_w / 2, h_s), (r_b - g_w / 2, h_s + g_d)]),
+        f"{g_w * 1000:.0f} x {g_d * 1000:.0f} mm")
+    add("Bottom dome", CONCRETE, 1.0, revolve(dome_outline(r_b, out.bottom_dome_rise_m, z_cone_bottom, upward=True)),
+        f"thickness {out.bottom_dome_thickness_mm:.0f} mm (rises into the tank)")
     add("Conical wall", CONCRETE, 1.0, revolve([(r_b, z_cone_bottom), (R, z0)]),
-        f"slant height {out.cone_slant_height_m:.2f} m")
+        f"thickness {out.cone_thickness_mm:.0f} mm, height {out.cone_height_m:.2f} m")
     depth = out.ring_beam_depth_mm / 1000
     add("Ring beam", CONCRETE_DARK, 1.0, revolve([(R + 0.15, z0 - depth), (R + 0.15, z0)]),
         f"{out.ring_beam_width_mm:.0f} x {out.ring_beam_depth_mm:.0f} mm")
@@ -155,8 +165,8 @@ def build_scene(inputs, out):
     tiers = out.staging_num_bracing_tiers
     for t in range(1, tiers + 1):
         z = h_s * t / tiers
-        pts = [(R * math.cos(2 * math.pi * k / n), R * math.sin(2 * math.pi * k / n), z) for k in range(n + 1)]
+        pts = [(r_b * math.cos(2 * math.pi * k / n), r_b * math.sin(2 * math.pi * k / n), z) for k in range(n + 1)]
         lines.append({"name": f"Bracing tier {t}", "color": LINE, "pts": [[round(c, 3) for c in p] for p in pts]})
 
     return {"parts": parts, "lines": lines, "height": round(z_top + out.top_dome_rise_m, 2),
-            "radius": round(max(R + 1.0, out.foundation_size_m / 2 if out.foundation_type != "isolated_footings" else R + 1), 2)}
+            "radius": round(R + 1.0, 2)}

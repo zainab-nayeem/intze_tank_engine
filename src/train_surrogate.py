@@ -1,5 +1,5 @@
 """
-ML Surrogate Model Training -- v0.1
+ML surrogate model training
 
 Trains fast-predicting ML models that approximate the validated
 engineering engine's outputs. Purpose: the optimizer (NSGA-II, next
@@ -31,6 +31,7 @@ INPUT_FEATURES = [
     "concrete_grade_mpa",
     "basic_wind_speed_m_s",
     "seismic_zone_factor",
+    "hd_ratio",
 ]
 
 TARGETS = [

@@ -27,6 +27,7 @@ SOIL_BEARING_RANGE_KPA = (80.0, 250.0)
 CONCRETE_GRADE_OPTIONS = [20, 25, 30, 35, 40]
 WIND_SPEED_RANGE_M_S = (33.0, 55.0)           # IS 875 basic wind speed zones
 SEISMIC_ZONE_FACTORS = [0.10, 0.16, 0.24, 0.36]  # IS 1893 Zones II-V
+HD_RANGE = (0.3, 1.0)                         # tank shape: wall height / diameter
 
 RANDOM_SEED = 42   # fixed seed -- makes the dataset reproducible, an
                     # important detail for academic integrity (anyone
@@ -42,6 +43,7 @@ def sample_inputs() -> DesignInputs:
         concrete_grade_mpa=float(random.choice(CONCRETE_GRADE_OPTIONS)),
         basic_wind_speed_m_s=random.uniform(*WIND_SPEED_RANGE_M_S),
         seismic_zone_factor=random.choice(SEISMIC_ZONE_FACTORS),
+        hd_ratio=random.uniform(*HD_RANGE),
     )
 
 
@@ -50,14 +52,20 @@ def generate_dataset(num_samples: int, output_path: str) -> dict:
 
     rows = []
     num_errors = 0
+    num_invalid = 0
 
     for i in range(num_samples):
+        if i % 1000 == 0:
+            print(f"  designed {i:,} of {num_samples:,} tanks...", flush=True)
         inputs = sample_inputs()
         try:
             outputs = design_intze_tank(inputs)
         except Exception as e:
             num_errors += 1
             continue  # skip failed samples, log count at the end
+        if any("NOT valid" in w for w in outputs.warnings):
+            num_invalid += 1
+            continue  # no column size passed: not a design a surrogate should learn from
 
         row = {
             # inputs
@@ -68,6 +76,7 @@ def generate_dataset(num_samples: int, output_path: str) -> dict:
             "concrete_grade_mpa": inputs.concrete_grade_mpa,
             "basic_wind_speed_m_s": round(inputs.basic_wind_speed_m_s, 1),
             "seismic_zone_factor": inputs.seismic_zone_factor,
+            "hd_ratio": round(inputs.hd_ratio, 3),
             # outputs
             "internal_diameter_m": outputs.internal_diameter_m,
             "cylindrical_wall_height_m": outputs.cylindrical_wall_height_m,
@@ -76,6 +85,10 @@ def generate_dataset(num_samples: int, output_path: str) -> dict:
             "top_dome_thickness_mm": outputs.top_dome_thickness_mm,
             "bottom_dome_thickness_mm": outputs.bottom_dome_thickness_mm,
             "cone_bottom_diameter_m": outputs.cone_bottom_diameter_m,
+            "cone_thickness_mm": outputs.cone_thickness_mm,
+            "impulsive_period_s": outputs.impulsive_period_s,
+            "base_shear_kn": outputs.base_shear_kn,
+            "column_interaction_ratio": outputs.column_interaction_ratio,
             "ring_beam_hoop_tension_kn": outputs.ring_beam_hoop_tension_kn,
             "ring_beam_depth_mm": outputs.ring_beam_depth_mm,
             "staging_column_diameter_mm": outputs.staging_column_diameter_mm,
@@ -103,11 +116,13 @@ def generate_dataset(num_samples: int, output_path: str) -> dict:
         "requested_samples": num_samples,
         "successful_rows": len(rows),
         "failed_samples": num_errors,
+        "rejected_no_valid_column": num_invalid,
         "output_path": output_path,
     }
 
 
 if __name__ == "__main__":
+    print("Designing 20,000 tanks with the engine (takes 1-3 minutes)...")
     result = generate_dataset(num_samples=20000, output_path="intze_dataset.csv")
     print("=== Dataset Generation Complete ===")
     for k, v in result.items():

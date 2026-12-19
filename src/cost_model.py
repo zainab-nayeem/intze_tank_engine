@@ -43,7 +43,7 @@ GRADE_COST_FACTOR = {
 
 # Relative overhead per staging column (excavation, formwork, bracing
 # junctions), in the same relative-cost units as concrete volume x
-# grade factor. Illustrative placeholder value -- flag in assumptions
+# grade factor. Illustrative value -- stated in the assumptions
 # wherever this is used.
 PER_COLUMN_OVERHEAD_RELATIVE = 3.0
 

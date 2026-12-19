@@ -51,6 +51,18 @@ check("detail lists assumptions", "Assumptions used for this design" in h)
 check("detail rejects text input", c.get("/design/detail?capacity_kl=abc").status_code == 302)
 check("detail rejects out-of-range input", c.get(DETAIL.replace("capacity_kl=500", "capacity_kl=999999")).status_code == 302)
 check("detail rejects odd grade", c.get(DETAIL.replace("grade=20", "grade=22")).status_code == 302)
+check("detail accepts a tank shape", "H/D 0.4" in c.get(DETAIL + "&hd_ratio=0.4").data.decode())
+check("detail rejects a tank shape out of range", c.get(DETAIL + "&hd_ratio=3").status_code == 302)
+check("detail shows the Intze balance", "Intze balance at the bottom ring" in h)
+check("detail shows the earthquake periods", "Impulsive period Ti" in h)
+
+# --- design page: optimiser gives options and one idea per shape
+m = client("manager", "Manager@123")
+r = m.post("/design", data={"csrf": "t", "capacity_kl": "500", "staging_height_m": "16", "soil_bearing_kpa": "150",
+                            "wind_speed_m_s": "44", "seismic_zone_factor": "0.16"})
+d = r.data.decode()
+check("design page lists options with tank shape", r.status_code == 200 and "H/D" in d and "Options" in d)
+check("design page shows one idea per tank shape", "One idea per tank shape" in d)
 
 # --- regional planner
 r = c.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV})

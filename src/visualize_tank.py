@@ -10,8 +10,8 @@ Steps:
   4. Write one HTML page with our own viewer (static/tank3d.js) and a
      drop-down to switch between designs.
 
-Everything drawn comes from the engine's numbers. The column pitch circle
-(= tank diameter) and the raft extent are drawn schematically.
+Everything drawn comes from the engine's numbers: the columns stand on the
+bottom ring circle (D0) and the raft is drawn at its designed size.
 """
 
 import json
@@ -25,18 +25,20 @@ from tank_geometry import build_scene
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def design_scene(site, n, grade):
+def design_scene(site, n, grade, hd=0.6):
     inputs = DesignInputs(
         capacity_liters=site["capacity_liters"], staging_height_m=site["staging_height_m"],
         num_columns=n, soil_bearing_capacity_kpa=site["soil_bearing_kpa"], concrete_grade_mpa=float(grade),
-        basic_wind_speed_m_s=site["wind_speed_m_s"], seismic_zone_factor=site["seismic_zone_factor"])
+        basic_wind_speed_m_s=site["wind_speed_m_s"], seismic_zone_factor=site["seismic_zone_factor"],
+        hd_ratio=hd)
     out = design_intze_tank(inputs)
     cost = total_relative_cost(out.concrete_volume_m3, grade, n, out.estimated_steel_kg)
-    note = (f"{n} columns, M{grade} | tank dia {out.internal_diameter_m:.2f} m | column dia "
+    note = (f"{n} columns, M{grade}, H/D {hd} | tank {out.internal_diameter_m:.2f} m wide x "
+            f"{out.cylindrical_wall_height_m:.2f} m tall | column dia "
             f"{out.staging_column_diameter_mm:.0f} mm | concrete {out.concrete_volume_m3:.0f} m3 | "
             f"relative cost {cost:.0f} | extra load per column {out.staging_extra_axial_per_column_kn:.0f} kN "
             f"({out.governing_lateral_case} governs) | foundation: {out.foundation_type.replace('_', ' ')}")
-    return {"label": f"{n} columns, M{grade}", "note": note, "scene": build_scene(inputs, out)}
+    return {"label": f"{n} columns, M{grade}, H/D {hd}", "note": note, "scene": build_scene(inputs, out)}
 
 
 def write_page(designs, path="tank_3d.html"):
@@ -54,7 +56,7 @@ def write_page(designs, path="tank_3d.html"):
 <label>Design: <select id="pick">{options}</select></label>
 <p id="note"></p>
 <canvas id="c"></canvas>
-<p style="font-size:12px;color:#666">Drag to rotate, scroll to zoom. Column pitch circle and raft extent are schematic.</p>
+<p style="font-size:12px;color:#666">Drag to rotate, scroll to zoom. Drawn to scale from the engine's dimensions (bracing beams shown as lines).</p>
 <script>{viewer}</script>
 <script>
  var designs = {json.dumps(designs)};
@@ -76,7 +78,7 @@ if __name__ == "__main__":
             "wind_speed_m_s": 44.0, "seismic_zone_factor": 0.16}
     candidates, _ = refine_with_real_engine(run_optimization(SITE), SITE)
     print(f"Drawing {len(candidates)} Pareto-optimal designs...")
-    designs = [design_scene(SITE, c["num_columns"], c["concrete_grade_mpa"]) for c in candidates]
+    designs = [design_scene(SITE, c["num_columns"], c["concrete_grade_mpa"], c["hd_ratio"]) for c in candidates]
     path = write_page(designs)
     print(f"Saved: {path}")
     webbrowser.open("file:///" + path.replace("\\", "/"))

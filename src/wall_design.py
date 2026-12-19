@@ -1,104 +1,59 @@
 """
-Cylindrical wall design -- hoop tension method (IS 3370 style).
+Cylindrical wall of the Intze tank -- working stress design for a liquid-retaining wall.
 
-Replaces the v0.1 empirical thickness rule with an actual structural
-check: water pressure creates hoop (ring) tension in the wall; the
-wall must be thick enough that concrete alone stays under its
-permissible tensile stress (crack control for water-retaining
-structures), and reinforcement is sized to carry the full tension at
-a reduced permissible steel stress.
+The water pushes outward on the round wall. This puts the wall in HOOP TENSION:
+a pull around the ring, like the tension in a barrel's hoop. It is largest at the
+bottom of the wall, where the water is deepest.
 
-v0.2 uses the MAXIMUM hoop tension (at the base, full water depth) as
-the governing case for a uniform wall thickness. This is a known
-conservative simplification -- a real IS 3370 design uses base-fixity
-coefficient tables (H^2/Dt) that reduce tension near the base due to
-restraint from the base slab/ring beam. That refinement is flagged
-below and left for a later checkpoint; using the conservative value
-now is the correct thing to do for a first structural pass -- it
-never under-designs.
+    Hoop tension per metre height at depth H:   T = gamma_w * H * D / 2        (kN/m)
+
+Two things are designed from T:
+
+1. Hoop steel (the steel must carry all of T):
+       As = T / sigma_st                (sigma_st = 130 N/mm2, IS 3370 Part 2)
+   but not less than the minimum steel for water-retaining members (IS 3370 Part 2).
+
+2. Wall thickness (the concrete must not crack, so the wall stays watertight):
+   the tensile stress in the uncracked section must stay below sigma_ct:
+       sigma = T / (1000 t + (m - 1) As)  <=  sigma_ct
+   which gives
+       t >= ( T / sigma_ct  -  (m - 1) As ) / 1000
+   (m = modular ratio = 280 / (3 sigma_cbc), IS 456 Annex B).
+   This is the standard "resistance to cracking" check of IS 3370 (Part 2).
+
+The tension at the base is used for the whole wall height, which is safe
+(conservative): the wall is not tapered.
 """
 
 import math
-
-WATER_DENSITY_KN_M3 = 9.81
-
-# Permissible DIRECT tensile stress in concrete (N/mm2, MPa), working
-# stress method, values used for water-retaining structure design
-# (concrete alone, to prevent cracking). Standard textbook values.
-PERMISSIBLE_TENSILE_STRESS_CONCRETE_MPA = {
-    20: 1.2,
-    25: 1.3,
-    30: 1.5,
-    35: 1.6,
-    40: 1.7,
-}
-
-# Permissible tensile stress in steel for members in direct tension in
-# water-retaining structures (Fe415) -- kept low vs normal RCC (usually
-# 230 MPa) specifically to control crack width and keep the tank watertight.
-# IS 3370 (Part 2): lower steel stress in thin members to control crack width.
-# 130 MPa for wall thickness <= 225 mm, 150 MPa above (Fe415). Values taken from
-# textbook summaries of the code; to be confirmed against the printed table.
-PERMISSIBLE_STEEL_STRESS_THIN_MPA = 130.0
-PERMISSIBLE_STEEL_STRESS_WATER_TANK_MPA = 150.0
-THIN_MEMBER_LIMIT_MM = 225.0
+import codes
 
 MIN_WALL_THICKNESS_MM = 150.0
 
 
-def hoop_tension_at_depth(diameter_m: float, depth_m: float) -> float:
-    """Hoop tension T (kN per metre of wall height) at a given water depth."""
-    radius_m = diameter_m / 2
-    return WATER_DENSITY_KN_M3 * depth_m * radius_m
+def design_cylindrical_wall(diameter_m, water_head_m, grade):
+    T = codes.UNIT_WEIGHT_WATER * water_head_m * diameter_m / 2          # kN per m height
+    m = codes.modular_ratio(grade)
+    sigma_ct = codes.SIGMA_CT[grade]
+    sigma_st = codes.SIGMA_ST_LIQUID
 
-
-def design_cylindrical_wall(diameter_m: float, water_head_m: float,
-                             concrete_grade_mpa: float) -> dict:
-    """
-    Returns required wall thickness and hoop steel area, based on the
-    maximum hoop tension (at the base, full water depth).
-    """
-    grade_key = int(concrete_grade_mpa)
-    sigma_ct = PERMISSIBLE_TENSILE_STRESS_CONCRETE_MPA.get(grade_key, 1.3)
-
-    T_max_kn_per_m = hoop_tension_at_depth(diameter_m, water_head_m)
-
-    # Required thickness (mm): sigma(MPa) = T(kN/m) / t(mm)  =>  t = T / sigma
-    required_thickness_mm = T_max_kn_per_m / sigma_ct
-    required_thickness_mm = max(MIN_WALL_THICKNESS_MM, required_thickness_mm)
-    # Round up to nearest 10mm (standard practical construction increment)
-    final_thickness_mm = math.ceil(required_thickness_mm / 10.0) * 10.0
-
-    # Required hoop steel area (mm2 per metre height of wall) to carry
-    # the FULL tension at the permissible steel stress (i.e., assume
-    # concrete has cracked and steel alone resists -- standard
-    # conservative design assumption)
-    sigma_st = (PERMISSIBLE_STEEL_STRESS_THIN_MPA if final_thickness_mm <= THIN_MEMBER_LIMIT_MM
-                else PERMISSIBLE_STEEL_STRESS_WATER_TANK_MPA)
-    required_steel_mm2_per_m = (T_max_kn_per_m * 1000) / sigma_st
-
+    t = MIN_WALL_THICKNESS_MM
+    for _ in range(50):                                                   # steel and thickness depend on each other
+        As_req = T * 1000 / sigma_st                                      # mm2 per m height
+        As_min = codes.min_steel_fraction(t) * 1000 * t
+        As = max(As_req, As_min)
+        t_need = (T * 1000 / sigma_ct - (m - 1) * As) / 1000              # mm
+        t_new = max(MIN_WALL_THICKNESS_MM, math.ceil(t_need / 10.0) * 10.0)
+        if t_new == t:
+            break
+        t = t_new
+    stress = T * 1000 / (1000 * t + (m - 1) * As)
+    vertical_steel = codes.min_steel_fraction(t) * 1000 * t               # mm2 per m length, minimum steel
     return {
-        "max_hoop_tension_kn_per_m": round(T_max_kn_per_m, 2),
-        "permissible_concrete_tensile_stress_mpa": sigma_ct,
-        "required_thickness_mm": round(required_thickness_mm, 1),
-        "final_thickness_mm": final_thickness_mm,
-        "required_hoop_steel_mm2_per_m": round(required_steel_mm2_per_m, 1),
-        "permissible_steel_stress_mpa": sigma_st,
-        "note": (
-            "Governing case = maximum hoop tension at wall base (full "
-            "water depth), applied uniformly up the whole wall. This is "
-            "conservative -- ignores tension relief from base-slab/ring-"
-            "beam fixity (IS 3370 H^2/Dt coefficient tables), which would "
-            "allow a tapered, thinner wall higher up. Refinement planned "
-            "for a later checkpoint; conservative value is safe to use now."
-        ),
+        "hoop_tension_kn_per_m": T, "thickness_mm": t, "hoop_steel_mm2_per_m": As,
+        "vertical_steel_mm2_per_m": vertical_steel, "tensile_stress_mpa": stress,
+        "sigma_ct": sigma_ct, "sigma_st": sigma_st, "modular_ratio": m,
+        "note": (f"Wall: hoop tension at base T = gamma_w H D/2 = {T:.1f} kN/m; steel As = T/{sigma_st:.0f} "
+                 f"= {As:.0f} mm2/m (IS 3370 Part 2); thickness {t:.0f} mm keeps the uncracked tensile stress "
+                 f"T/(1000t + (m-1)As) = {stress:.2f} <= {sigma_ct} N/mm2 (IS 3370 Part 2, m = {m:.2f})."),
     }
-
-
-if __name__ == "__main__":
-    result = design_cylindrical_wall(
-        diameter_m=8.91, water_head_m=8.319, concrete_grade_mpa=25.0
-    )
-    print("=== Cylindrical Wall -- Hoop Tension Design ===")
-    for k, v in result.items():
-        print(f"{k}: {v}")

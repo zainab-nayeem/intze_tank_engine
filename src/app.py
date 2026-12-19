@@ -186,6 +186,7 @@ def design():
     form = {"capacity_kl": 500, "staging_height_m": 16, "soil_bearing_kpa": 150,
             "wind_speed_m_s": 44, "seismic_zone_factor": 0.16}
     results = None
+    ideas = None
     dropped = 0
     if request.method == "POST":
         vals = {}
@@ -211,9 +212,10 @@ def design():
         try:
             cands = quiet(opt.run_optimization, site)
             results, dropped = quiet(opt.refine_with_real_engine, cands, site)
+            ideas = quiet(opt.design_options, site)
         except Exception:
             flash("The design could not be computed for these inputs. Check them and try again.", "error")
-    return render_template("design.html", page="design", form=form, results=results,
+    return render_template("design.html", page="design", form=form, results=results, ideas=ideas,
                            dropped=dropped, limits=DESIGN_LIMITS)
 
 
@@ -222,21 +224,32 @@ OUTPUT_ROWS = [
     ("Geometry", [
         ("Internal diameter", "internal_diameter_m", "m"), ("Cylinder height (with free board)", "cylindrical_wall_height_m", "m"),
         ("Water held (cylinder + cone + bottom dome)", "actual_water_volume_m3", "m³"),
-        ("Cone bottom diameter", "cone_bottom_diameter_m", "m"), ("Cone slant height", "cone_slant_height_m", "m"),
-        ("Top dome rise", "top_dome_rise_m", "m"), ("Bottom dome rise", "bottom_dome_rise_m", "m")]),
+        ("Free board (at least the sloshing wave)", "free_board_m", "m"),
+        ("Bottom ring diameter D0 (columns stand on it)", "cone_bottom_diameter_m", "m"), ("Cone height", "cone_height_m", "m"),
+        ("Top dome rise", "top_dome_rise_m", "m"), ("Bottom dome rise (rises into the tank)", "bottom_dome_rise_m", "m")]),
+    ("Intze balance at the bottom ring", [
+        ("Inward push of the cone", "intze_cone_push_kn_per_m", "kN/m"), ("Outward push of the bottom dome", "intze_dome_push_kn_per_m", "kN/m"),
+        ("Net (left for the ring girder)", "intze_net_push_kn_per_m", "kN/m")]),
     ("Shell members", [
         ("Wall thickness", "cylindrical_wall_thickness_mm", "mm"), ("Hoop steel in wall", "cylindrical_wall_hoop_steel_mm2_per_m", "mm² per m"),
-        ("Top dome thickness", "top_dome_thickness_mm", "mm"), ("Bottom dome thickness", "bottom_dome_thickness_mm", "mm"),
-        ("Ring beam tension (simplified)", "ring_beam_hoop_tension_kn", "kN"), ("Ring beam size", None, "mm")]),
+        ("Top dome thickness", "top_dome_thickness_mm", "mm"), ("Cone thickness", "cone_thickness_mm", "mm"),
+        ("Bottom dome thickness", "bottom_dome_thickness_mm", "mm"),
+        ("Middle ring beam hoop tension", "ring_beam_hoop_tension_kn", "kN"), ("Middle ring beam size", None, "mm")]),
+    ("Earthquake (IS 1893 Part 2)", [
+        ("Impulsive period Ti", "impulsive_period_s", "s"), ("Convective (sloshing) period Tc", "convective_period_s", "s"),
+        ("Sloshing wave height", "sloshing_height_m", "m"), ("Base shear (governing case)", "base_shear_kn", "kN"),
+        ("Base moment (governing case)", "base_moment_knm", "kN m")]),
     ("Staging and foundation", [
         ("Column diameter (at base)", "staging_column_diameter_mm", "mm"), ("Bracing tiers", "staging_num_bracing_tiers", ""),
-        ("Governing lateral case", "governing_lateral_case", ""), ("Extra axial load per column", "staging_extra_axial_per_column_kn", "kN"),
-        ("Load at column tops", "total_dead_load_kn", "kN"), ("Staging self weight", "staging_self_weight_kn", "kN"),
-        ("Load on foundation", "foundation_load_kn", "kN"), ("Foundation type", "foundation_type", ""), ("Foundation size", "foundation_size_m", "m")]),
-    ("Quantities (rough)", [
+        ("Governing lateral case", "governing_lateral_detail", ""), ("Extra axial load per column", "staging_extra_axial_per_column_kn", "kN"),
+        ("Column end moment", "staging_column_moment_knm", "kN m"), ("Combined stress ratio (must be ≤ 1)", "column_interaction_ratio", ""),
+        ("Tank + water at column tops", "total_dead_load_kn", "kN"), ("Staging self weight", "staging_self_weight_kn", "kN"),
+        ("Load on foundation", "foundation_load_kn", "kN"), ("Foundation type", "foundation_type", ""), ("Foundation size (footing side / raft ring width)", "foundation_size_m", "m"),
+        ("Foundation depth", "foundation_depth_mm", "mm"), ("Foundation area", "foundation_area_m2", "m²")]),
+    ("Quantities", [
         ("Concrete in total", "concrete_volume_m3", "m³"), ("of which cone", "cone_volume_m3", "m³"),
-        ("of which bracing beams", "bracing_volume_m3", "m³"), ("of which foundation", "foundation_volume_m3", "m³"),
-        ("Steel (assumed intensities)", "estimated_steel_kg", "kg")]),
+        ("of which columns", "columns_volume_m3", "m³"), ("of which bracing beams", "bracing_volume_m3", "m³"), ("of which foundation", "foundation_volume_m3", "m³"),
+        ("Steel (designed areas + minimum steel)", "estimated_steel_kg", "kg")]),
 ]
 
 
@@ -261,13 +274,14 @@ def design_detail():
         grade = int(_num("grade", 20, 40, "Concrete grade", src))
         if grade not in (20, 25, 30, 35, 40):
             raise ValueError("Concrete grade must be 20, 25, 30, 35 or 40.")
+        hd = round(_num("hd_ratio", 0.3, 1.0, "Tank shape H/D", src), 2) if src.get("hd_ratio") else 0.6
     except ValueError as e:
         flash(str(e), "error")
         return redirect(url_for("design"))
     inputs = DesignInputs(
         capacity_liters=vals["capacity_kl"] * 1000, staging_height_m=vals["staging_height_m"], num_columns=n,
         soil_bearing_capacity_kpa=vals["soil_bearing_kpa"], concrete_grade_mpa=float(grade),
-        basic_wind_speed_m_s=vals["wind_speed_m_s"], seismic_zone_factor=vals["seismic_zone_factor"])
+        basic_wind_speed_m_s=vals["wind_speed_m_s"], seismic_zone_factor=vals["seismic_zone_factor"], hd_ratio=hd)
     out = design_intze_tank(inputs)
     cost = total_relative_cost(out.concrete_volume_m3, grade, n, out.estimated_steel_kg)
     scene = build_scene(inputs, out)
@@ -282,7 +296,7 @@ def design_detail():
                 val = f"{v:,.2f}".rstrip("0").rstrip(".") if isinstance(v, float) else str(v)
             items.append((label, val, unit))
         sections.append((title, items))
-    slender = [w for w in out.warnings if "Slenderness" in w]
+    slender = [w for w in out.warnings if "NOT valid" in w]
     return render_template("detail.html", page="design", inputs=inputs, out=out, cost=cost,
                            sections=sections, scene_json=json.dumps(scene), vals=vals, n=n, grade=grade,
                            slender=slender)

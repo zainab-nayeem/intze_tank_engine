@@ -7,13 +7,17 @@ Credits, libraries and originality statement: see [THIRD_PARTY.md](THIRD_PARTY.m
 ## What it does
 | Part | File | What it gives |
 |---|---|---|
-| Design engine | `src/intze_design_engine.py` | Geometry, wall, dome and cone members, staging columns, foundation, concrete and steel quantities for one tank |
-| Validation | `src/validate_engine.py` | 68 checks: independent load-path check, trends, comparison with published optimum H/D |
+| Design engine | `src/intze_design_engine.py` | Geometry, wall, domes, cone, ring beams, Intze balance, staging columns, foundation, concrete and steel quantities for one tank (working stress method) |
+| IS code values | `src/codes.py` | Every permissible stress, factor and table used, each with the IS code it comes from |
+| Members | `src/wall_design.py`, `src/shells.py`, `src/staging_design.py`, `src/foundation_design.py` | Wall (IS 3370), domes, cone and ring beams (membrane theory), columns (IS 456 Annex B), footings or raft |
+| Wind and earthquake | `src/wind_seismic.py` | IS 875 (Part 3) wind with height factor k2; IS 1893 (Part 2) two-mass model (impulsive + convective water), tank full and empty, sloshing wave |
+| Validation | `src/validate_engine.py` | 121 checks: every main result recalculated independently (IS tables re-typed), direction-of-change checks, published optimum H/D, equilibrium |
 | ML surrogate | `src/generate_dataset.py`, `src/train_surrogate.py` | Fast predictions trained on 20,000 designs made by the engine itself (synthetic data) |
-| Optimiser | `src/optimizer.py` | NSGA-II over columns and grade; candidates are re-computed on the real engine |
+| Optimiser | `src/optimizer.py` | NSGA-II over columns, grade **and tank shape (H/D)**; candidates are re-computed on the real engine; also one design idea per tank shape |
 | Adaptive re-optimiser | `src/adaptive_reoptimizer.py` | Re-plans when stock, budget or site limits change |
 | Construction tracker | `src/construction_tracker.py` | Stage locks, stock, minimal-change options, as-built check |
 | Regional planner | `src/regional_planner.py` | Demand forecast, storage, best grouping of zones into tanks |
+| 3D and map | `src/tank_geometry.py`, `src/static/tank3d.js`, `src/map_svg.py` | Our own 3D drawing of the designed tank (to scale) and our own SVG map; no outside libraries |
 | Web app | `src/app.py` | Roles, project pages, design options, 3D view, printable summary, regional planner |
 
 ## Run it (Windows CMD, from the `src` folder)
@@ -22,6 +26,7 @@ pip install -r ../requirements.txt
 python generate_dataset.py
 python train_surrogate.py
 python validate_engine.py
+python optimizer.py
 python app.py
 ```
 Open http://127.0.0.1:5000 . Demo accounts (change before any real use):
@@ -34,7 +39,7 @@ Open http://127.0.0.1:5000 . Demo accounts (change before any real use):
 
 ## Pages
 - **Overview / Site desk / Advice**: project state, stage progress, stock, and the tracker's advice when something changes.
-- **Design**: enter capacity and site values, get the Pareto options (cost against load on columns), each with a **Details and 3D** page.
+- **Design**: enter capacity and site values, get the Pareto options (cost against load on columns) and one idea per tank shape, each with a **Details and 3D** page.
 - **Design details**: full engine output, warnings, assumptions, a 3D model and a print / save-as-PDF button.
 - **Regional**: paste a zone list (CSV), get the cheapest grouping of zones into tanks, a map and a sensitivity table.
 
@@ -45,6 +50,11 @@ python test_app.py
 Checks login, role limits, CSRF, input validation, and that no page links to an outside website.
 
 ## Honest limits
-Relative costs only; wall steel uses 130 MPa (walls up to 225 mm) or 150 MPa (thicker), taken from textbook summaries of IS 3370 and still to be checked against the printed table; wind and seismic by simplified static methods; ring beam, cone, raft and bracing use placeholder rules;
-no live load; not yet compared with a real project or the original VB5 tool. Decision-support only: a licensed structural
-engineer must check and sign off any design.
+- Costs are **relative** (concrete x grade factor + steel + a per-column overhead), not rupees from a schedule of rates.
+- Members are sized by the working stress method; bar sizes, spacing, laps and crack widths are not detailed.
+- Earthquake uses the IS 1893 (Part 2) two-mass model with the Intze shape replaced by a cylinder of the same diameter and
+  volume (as the code allows); the staging stiffness treats the bracing as rigid.
+- The foundation is an isolated footing or a ring/full raft; piles are only flagged, not designed.
+- Steel for the girder, bracing and foundation uses typical percentages; the wall, cone, ring beams and domes use designed areas.
+- Not yet compared with a real project designed with the original VB5 program. Decision-support only: a licensed
+  structural engineer must check and sign off any design.

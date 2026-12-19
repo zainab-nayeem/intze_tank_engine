@@ -45,7 +45,7 @@ class DesignInputs:
     soil_source: str = "manual"     # "manual" | "auto_map" -- see note below
     free_board_m: float = 0.30      # air gap above water level
     top_dome_rise_ratio: float = 0.15   # rise / diameter, typical 1/5 to 1/6
-    bottom_dome_rise_ratio: float = 0.20
+    bottom_dome_rise_ratio: float = None    # rise / bottom ring diameter; None = engine picks 1/8 to 1/5 for the best Intze balance
     cone_angle_deg: float = 45.0    # angle of conical bottom with horizontal
     concrete_grade_mpa: float = 25.0    # M25 typical for water-retaining
     steel_grade_mpa: float = 415.0      # Fe415 typical
@@ -53,7 +53,9 @@ class DesignInputs:
     location: SiteLocation = None
     basic_wind_speed_m_s: float = 44.0   # IS 875 basic wind speed, site-dependent
     seismic_zone_factor: float = 0.16    # IS 1893 zone factor (Zone III default)
-    hd_ratio: float = 0.9                # cylindrical wall height / diameter (was fixed at 0.9)
+    hd_ratio: float = 0.6                # cylindrical wall height / diameter (a design choice)
+    cone_bottom_ratio: float = None      # bottom ring diameter / D; None = chosen for Intze balance
+    seismic_soil_type: str = None        # 'rock', 'medium' or 'soft' for the IS 1893 spectrum
 
 
 @dataclass
@@ -86,9 +88,30 @@ class DesignOutputs:
     cone_volume_m3: float = None
     foundation_volume_m3: float = None
     bracing_volume_m3: float = None
-    staging_self_weight_kn: float = None      # columns + bracing (v0.5)
-    foundation_load_kn: float = None          # tank + staging, used to size the foundation (v0.5)
-    seismic_weight_kn: float = None           # tank + 1/3 staging (v0.5)
-    actual_water_volume_m3: float = None      # cylinder + cone + bottom dome (v0.5)
+    staging_self_weight_kn: float = None      # columns + bracing
+    foundation_load_kn: float = None          # tank + staging, used to size the foundation
+    seismic_weight_kn: float = None           # tank + 1/3 staging
+    actual_water_volume_m3: float = None      # cylinder + cone - bottom dome
+    cone_bottom_ratio_used: float = None
+    cone_height_m: float = None
+    cone_thickness_mm: float = None
+    bottom_ring_girder_mm: tuple = None
+    intze_cone_push_kn_per_m: float = None
+    intze_dome_push_kn_per_m: float = None
+    intze_net_push_kn_per_m: float = None
+    staging_column_moment_knm: float = None
+    column_interaction_ratio: float = None
+    governing_lateral_detail: str = None
+    base_shear_kn: float = None
+    base_moment_knm: float = None
+    impulsive_period_s: float = None
+    convective_period_s: float = None
+    sloshing_height_m: float = None
+    foundation_depth_mm: float = None
+    free_board_m: float = None
+    bottom_dome_rise_ratio_used: float = None
+    foundation_area_m2: float = None
+    roof_live_load_kn: float = None
+    columns_volume_m3: float = None
     warnings: list = field(default_factory=list)
     assumptions: list = field(default_factory=list)

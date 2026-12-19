@@ -1,137 +1,119 @@
 """
-Wind and seismic lateral load on the staging -- IS 875 (wind) / IS 1893
-(seismic) simplified static methods, following the standard approach
-used for elevated water tank staging (e.g. IITK-GSDMA guidelines for
-elevated tanks): the tank + water is treated as a single lumped mass
-at its centre of gravity, height above ground = staging height + half
-the tank body height. Both wind and seismic produce a horizontal force
-at that height, which creates an OVERTURNING MOMENT at the base of the
-staging. That moment is resisted by the columns acting as a couple --
-the windward-side columns get extra compression, the leeward-side
-columns get extra tension (or reduced compression), on top of their
-share of the pure vertical dead load.
+Wind and earthquake loads on an elevated tank.
 
-IS 1893 does not require wind and seismic to be combined -- design
-for whichever governs (this is standard practice, not a simplification
-we're choosing for convenience).
+WIND -- IS 875 (Part 3):2015
+  Vz = Vb k1 k2 k3 k4          design wind speed at the tank's height (k2 grows with height)
+  pz = 0.6 Vz^2                design wind pressure, N/m2
+  pd = Kd Ka Kc pz >= 0.7 pz   design pressure
+  Force on the tank body   F = Cf pd (outer diameter x height),       Cf = 0.7
+  Force on the columns     F = Cf pd (n x column diameter x staging),  Cf = 1.2
+  Base moment = sum of each force x its height above the foundation.
 
-v1 scope and flagged simplifications:
-  - Wind force coefficient Cf = 0.7, a standard textbook value for a
-    circular tank shape -- IS 875 gives a more detailed Cf depending
-    on height/diameter ratio and Reynolds number, not implemented here.
-  - Terrain/height/topography factors (k1, k2, k3) for wind are taken
-    as 1.0 (i.e., basic wind speed used directly as design wind speed)
-    -- a real design would adjust for terrain category and height,
-    this is a conservative-ish placeholder, not a precise value.
-  - Seismic uses fixed importance factor I=1.5 (water tanks are
-    classified as important structures per IS 1893) and response
-    reduction factor R=2.5 (typical for RCC staging), with Sa/g=2.5
-    (the flat part of the design spectrum, a common conservative
-    assumption for the short-period range elevated tanks usually fall
-    into) -- a full seismic design would compute the actual time
-    period and read Sa/g off the real spectrum.
-  - The overturning-moment-to-column-force conversion uses the
-    standard "columns as a ring resisting a couple" formula for n
-    equally spaced columns: P_extra_max = 2*M / (n*R), R = pitch
-    circle radius. This is the same simplified method commonly used
-    in elevated-tank staging textbook examples.
-  - Exposed diameter/height for the wind force approximate the tank
-    body as a cylinder of its internal diameter and body height --
-    ignores the wall thickness addition and the dome bulge, a minor
-    conservative simplification.
+EARTHQUAKE -- IS 1893 (Part 2):2014, two-mass model for an elevated tank
+  When the ground shakes, part of the water moves with the tank (IMPULSIVE mass mi)
+  and part sloshes slowly (CONVECTIVE mass mc). For a circular container of diameter D
+  holding water to depth h (the Intze shape is replaced by a cylinder of the same
+  diameter and water volume, as IS 1893 Part 2 allows):
+      mi / m = tanh(0.866 D/h) / (0.866 D/h)
+      mc / m = 0.23 (D/h) tanh(3.68 h/D)
+      hi = 0.375 h (h/D <= 0.75)       hc = h [1 - (cosh(3.68h/D) - 1) / ((3.68h/D) sinh(3.68h/D))]
+  Natural periods:
+      impulsive   Ti = 2 pi sqrt( (mi + ms) / Ks )
+                  ms = container + one-third of the staging; Ks = lateral stiffness of the staging
+      convective  Tc = Cc sqrt(D/g),  Cc = 2 pi / sqrt(3.68 tanh(3.68 h/D))
+  Staging stiffness Ks: each storey between bracing levels has n columns, each fixed at
+  both ends by the bracing: k = n * 12 E I / L^3 (E = 5000 sqrt(fck), IS 456). Storeys act
+  in series: Ks = 1 / sum(1/k). (Treats the bracing as rigid, which overestimates the
+  stiffness slightly; a common simplification.)
+  Seismic coefficient  Ah = (Z/2) (I/R) (Sa/g),  Sa/g from the IS 1893 (Part 1) spectrum
+  (5 % damping impulsive; 0.5 % damping convective -> x 1.75).
+  Base shear  V = sqrt(Vi^2 + Vc^2)   (square root of sum of squares)
+      Vi = Ahi (mi + ms) g,     Vc = Ahc mc g
+  Base moment M = sqrt(Mi^2 + Mc^2)
+      Mi = Ahi g [ mi (hi + hs) + ms hcg ],     Mc = Ahc g mc (hc + hs)
+  Both TANK FULL and TANK EMPTY are checked; the larger governs.
+  Sloshing wave height d = Ahc R D / 2 is compared with the free board.
+
+WIND OR EARTHQUAKE: IS 1893 and IS 875 do not require them together; the larger governs.
+
+COLUMN FORCES FROM THE BASE MOMENT M: columns on a circle of radius r act together;
+the most loaded column gets an extra axial force  P = 2 M / (n r)  (sum of r^2 cos^2 = n r^2/2).
+The base shear is shared equally: each column takes V/n.
 """
 
 import math
+import codes
 
-WIND_FORCE_COEFFICIENT = 0.7   # Cf for a circular/cylindrical shape
-
-SEISMIC_IMPORTANCE_FACTOR = 1.5    # I, water tanks are "important" structures
-SEISMIC_RESPONSE_REDUCTION_FACTOR = 2.5   # R, typical for RCC staging
-SEISMIC_SA_OVER_G = 2.5            # flat-spectrum plateau value, short period
+G = 9.81
 
 
-def wind_force_and_moment(exposed_diameter_m: float, exposed_height_m: float,
-                           staging_height_m: float,
-                           basic_wind_speed_m_s: float) -> dict:
-    design_wind_speed = basic_wind_speed_m_s  # k1=k2=k3=1.0, flagged above
-    design_wind_pressure_pa = 0.6 * design_wind_speed ** 2   # IS 875 formula, N/m2
-
-    exposed_area_m2 = exposed_diameter_m * exposed_height_m
-    wind_force_kn = (WIND_FORCE_COEFFICIENT * design_wind_pressure_pa * exposed_area_m2) / 1000
-
-    height_of_action_m = staging_height_m + exposed_height_m / 2
-    overturning_moment_knm = wind_force_kn * height_of_action_m
-
-    return {
-        "design_wind_pressure_pa": round(design_wind_pressure_pa, 1),
-        "wind_force_kn": round(wind_force_kn, 2),
-        "height_of_action_m": round(height_of_action_m, 2),
-        "overturning_moment_knm": round(overturning_moment_knm, 2),
-    }
+def wind_effects(D_out, tank_height, staging_height, n_columns, column_dia_m, basic_wind_speed):
+    z_top = staging_height + tank_height
+    Vz = basic_wind_speed * codes.K1_RISK * codes.k2_terrain_category_2(z_top) * codes.K3_TOPOGRAPHY * codes.K4_CYCLONIC
+    pz = 0.6 * Vz ** 2
+    area_tank = D_out * tank_height
+    pd_tank = max(codes.KD_CIRCULAR * codes.ka_area_averaging(area_tank) * codes.KC_COMBINATION * pz, 0.7 * pz)
+    F_tank = codes.CF_TANK * pd_tank * area_tank / 1000                           # kN
+    Vz_s = basic_wind_speed * codes.k2_terrain_category_2(staging_height)
+    pd_s = 0.6 * Vz_s ** 2
+    F_cols = codes.CF_COLUMN * pd_s * n_columns * column_dia_m * staging_height / 1000
+    V = F_tank + F_cols
+    M = F_tank * (staging_height + tank_height / 2) + F_cols * staging_height / 2
+    return {"Vz": Vz, "pz": pz, "pd": pd_tank, "k2": codes.k2_terrain_category_2(z_top),
+            "F_tank": F_tank, "F_columns": F_cols, "V": V, "M": M}
 
 
-def seismic_force_and_moment(total_dead_load_kn: float,
-                              exposed_height_m: float,
-                              staging_height_m: float,
-                              seismic_zone_factor: float) -> dict:
-    Ah = (seismic_zone_factor / 2) * (SEISMIC_IMPORTANCE_FACTOR /
-                                       SEISMIC_RESPONSE_REDUCTION_FACTOR) * SEISMIC_SA_OVER_G
-    seismic_force_kn = Ah * total_dead_load_kn
-
-    height_of_action_m = staging_height_m + exposed_height_m / 2
-    overturning_moment_knm = seismic_force_kn * height_of_action_m
-
-    return {
-        "design_horizontal_seismic_coefficient_Ah": round(Ah, 4),
-        "seismic_force_kn": round(seismic_force_kn, 2),
-        "height_of_action_m": round(height_of_action_m, 2),
-        "overturning_moment_knm": round(overturning_moment_knm, 2),
-    }
+def staging_stiffness(n_columns, column_dia_m, panel_height_m, n_panels, grade):
+    E = codes.elastic_modulus_mpa(grade) * 1000                       # kN/m2
+    I = math.pi * column_dia_m ** 4 / 64
+    k_panel = n_columns * 12 * E * I / panel_height_m ** 3
+    return k_panel / n_panels                                         # equal storeys in series
 
 
-def compute_lateral_load_effects(exposed_diameter_m: float, exposed_height_m: float,
-                                  staging_height_m: float, total_dead_load_kn: float,
-                                  num_columns: int, column_pitch_circle_diameter_m: float,
-                                  basic_wind_speed_m_s: float = 44.0,
-                                  seismic_zone_factor: float = 0.16) -> dict:
-    warnings = [
-        "Wind/seismic uses simplified IS 875/IS 1893 static methods with "
-        "standard textbook factors (Cf=0.7, terrain factors=1.0, I=1.5, "
-        "R=2.5, Sa/g=2.5) -- not a substitute for a full dynamic analysis, "
-        "but a real improvement over ignoring lateral load entirely."
-    ]
+def seismic_effects(water_kn, container_kn, staging_kn, D, water_volume_m3, staging_height, container_height,
+                    n_columns, column_dia_m, panel_height_m, n_panels, Z, grade, soil="medium",
+                    R_factor=codes.R_RC_FRAME_STAGING_SMRF):
+    I_f = codes.IMPORTANCE_FACTOR_TANK
+    Ks = staging_stiffness(n_columns, column_dia_m, panel_height_m, n_panels, grade)
+    h = water_volume_m3 / (math.pi * D * D / 4)                        # equivalent water depth
+    hd = h / D
+    hcg = staging_height + container_height / 2                        # centre of the container mass (approx.)
+    ms = (container_kn + staging_kn / 3) / G                           # tonnes (kN / g)
 
-    wind = wind_force_and_moment(
-        exposed_diameter_m, exposed_height_m, staging_height_m, basic_wind_speed_m_s,
-    )
-    seismic = seismic_force_and_moment(
-        total_dead_load_kn, exposed_height_m, staging_height_m, seismic_zone_factor,
-    )
+    def Ah(sa):
+        return (Z / 2) * (I_f / R_factor) * sa
 
-    # IS 1893: design for whichever governs, don't combine
-    if wind["overturning_moment_knm"] >= seismic["overturning_moment_knm"]:
-        governing_case = "wind"
-        governing_moment_knm = wind["overturning_moment_knm"]
-    else:
-        governing_case = "seismic"
-        governing_moment_knm = seismic["overturning_moment_knm"]
+    results = {}
+    # --- tank full ---
+    m = water_kn / G
+    mi = m * math.tanh(0.866 / hd) / (0.866 / hd)
+    mc = m * 0.23 / hd * math.tanh(3.68 * hd)
+    hi = 0.375 * h if hd <= 0.75 else (0.5 - 0.09375 / hd) * h
+    x = 3.68 * hd
+    hc = h * (1 - (math.cosh(x) - 1) / (x * math.sinh(x)))
+    Ti = 2 * math.pi * math.sqrt((mi + ms) / Ks)
+    Cc = 2 * math.pi / math.sqrt(3.68 * math.tanh(3.68 * hd))
+    Tc = Cc * math.sqrt(D / G)
+    Ahi = Ah(codes.sa_over_g(Ti, soil))
+    Ahc = Ah(codes.CONVECTIVE_DAMPING_FACTOR * codes.sa_over_g(Tc, soil))
+    Vi, Vc = Ahi * (mi + ms) * G, Ahc * mc * G
+    Mi = Ahi * G * (mi * (hi + staging_height) + ms * hcg)
+    Mc = Ahc * G * mc * (hc + staging_height)
+    results["full"] = {"mi_t": mi, "mc_t": mc, "ms_t": ms, "hi": hi, "hc": hc, "Ti": Ti, "Tc": Tc,
+                       "Ahi": Ahi, "Ahc": Ahc, "Vi": Vi, "Vc": Vc, "V": math.hypot(Vi, Vc),
+                       "M": math.hypot(Mi, Mc), "slosh_m": Ahc * R_factor * D / 2, "h_equiv": h}
+    # --- tank empty ---
+    Te = 2 * math.pi * math.sqrt(ms / Ks)
+    Ahe = Ah(codes.sa_over_g(Te, soil))
+    Ve = Ahe * ms * G
+    results["empty"] = {"T": Te, "Ah": Ahe, "V": Ve, "M": Ve * hcg}
+    results["Ks_kn_per_m"] = Ks
+    return results
 
-    R = column_pitch_circle_diameter_m / 2
-    if num_columns < 3:
-        warnings.append(
-            f"num_columns={num_columns} is too few for the ring-of-columns "
-            "overturning formula (needs >=3 evenly spaced columns) -- "
-            "lateral load effect not reliably computed."
-        )
-        max_extra_axial_per_column_kn = 0.0
-    else:
-        max_extra_axial_per_column_kn = (2 * governing_moment_knm) / (num_columns * R)
 
-    return {
-        "wind": wind,
-        "seismic": seismic,
-        "governing_case": governing_case,
-        "governing_moment_knm": round(governing_moment_knm, 2),
-        "max_extra_axial_per_column_kn": round(max_extra_axial_per_column_kn, 2),
-        "warnings": warnings,
-    }
+def column_forces(V, M, n_columns, pitch_radius, panel_height):
+    """Extra axial force on the most loaded column, shear and end moment per column."""
+    P_extra = 2 * M / (n_columns * pitch_radius)
+    shear = V / n_columns
+    M_col = shear * panel_height / 2            # point of zero moment at mid-height of the storey
+    return P_extra, shear, M_col

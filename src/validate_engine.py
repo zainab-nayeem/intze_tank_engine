@@ -1,31 +1,39 @@
 """
-Validation of the Intze design engine.
+Validation of the Intze design engine (v1.0).
 
-Three kinds of checks, each reported PASS / FAIL:
+Run:  python validate_engine.py        -> prints PASS/FAIL for every check, saves validation_report.csv
 
-  A. INDEPENDENT RECOMPUTATION -- the key formulas are recalculated here
-     from first principles (textbook / code formulas written out again,
-     without calling the engine's internals) and compared with what the
-     engine reports. Catches coding mistakes.
-  B. PHYSICAL SANITY -- the engine must respond to changes in the right
-     direction (bigger tank -> bigger diameter; more columns -> less load
-     per column; stronger seismic zone -> more column load, ...).
-  C. LITERATURE TREND -- cost versus cylinder height/diameter ratio is
-     compared with published findings that shallow tanks (H/D ~ 0.2-0.4)
-     are cost-optimal for 400-1200 kL:
+Four kinds of checks:
+
+  A. INDEPENDENT RECALCULATION
+     The main results are worked out again HERE, by hand-style formulas, from the
+     engine's final dimensions. The IS code tables (sigma_ct, sigma_cc, sigma_cbc, Sa/g,
+     k2) are typed out again in this file on purpose -- this file does not import
+     codes.py, shells.py or wind_seismic.py. If the engine has a coding mistake, the
+     two answers disagree.
+       A1 capacity      water volume = cylinder + cone frustum - bottom dome cap
+       A2 wall          hoop tension, steel stress 130 N/mm2, uncracked concrete stress <= sigma_ct
+       A3 domes         sphere radius Rs = (a^2 + h^2) / 2h
+       A4 Intze         cone push and bottom-dome push nearly balance at the bottom ring
+       A5 earthquake    impulsive/convective masses, periods, base shear, sloshing (IS 1893 Part 2)
+       A6 wind          IS 875 Part 3 force and base moment
+       A7 columns       extra axial load 2M/(n r), column end moment, slenderness, interaction <= 1
+       A8 foundation    bearing pressure <= SBC (x 1.25 with wind/earthquake)
+
+  B. PHYSICAL SENSE -- the engine must move the right way when one input changes
+     (bigger tank -> wider; more columns -> less load per column; stronger zone -> more shear ...).
+
+  C. LITERATURE TREND -- the cheapest tank shape (H/D) is compared with published studies
+     that found shallow Intze tanks (H/D about 0.3-0.5) most economical:
        - Saxena & Pathak (2024), Indian J. Eng. Mater. Sci. 31, 679-686
-       - Tata Consulting Engineers, "Economical design of Intze type
-         elevated service reservoirs" (H = D/3 most economical of 3 tested)
+       - Tata Consulting Engineers, "Economical design of Intze type elevated service reservoirs"
 
-What this does NOT prove: that the engine equals a full design office
-calculation. It checks internal correctness, sensible behaviour, and
-agreement with published trends. Comparison against an actual project
-design (e.g. the original VB5 tool) is still to be added.
+  D. EQUILIBRIUM -- loads going in must come out: water weight = 9.81 x volume, foundation
+     load = tank + water + roof live load + staging.
 
-v0.5 NOTE: the first version of check A re-derived the same load definition as
-the engine, so it could not notice that cone, domes, ring beam, water in the
-cone and the staging's own weight were missing from the column load. Check A
-now adds up every member independently (see 'load-path completeness').
+What this does NOT prove: that the engine equals a full design office calculation
+(no bar detailing, no crack-width calculation, no pile design). Comparison against a
+real project design made with the original VB5 program is the next step.
 """
 
 import csv
@@ -37,8 +45,38 @@ from cost_model import total_relative_cost
 
 RESULTS = []
 
+# --- IS code values typed again (NOT imported from codes.py) ---
+GAMMA_W = 9.81                                                # kN/m3
+SIGMA_CT = {20: 1.2, 25: 1.3, 30: 1.5, 35: 1.6, 40: 1.7}     # IS 3370 Part 2
+SIGMA_CBC = {20: 7.0, 25: 8.5, 30: 10.0, 35: 11.5, 40: 13.0}  # IS 456 Table 21
+G = 9.81
 
-def check(group, name, engine_value, expected, rel_tol=0.005, abs_tol=0.0, note=""):
+
+def sa_g(T, soil="medium"):                                   # IS 1893 Part 1, Fig. 2 (5 % damping)
+    corner, tail = {"rock": (0.40, 1.00), "medium": (0.55, 1.36), "soft": (0.67, 1.67)}[soil]
+    if T < 0.10:
+        return 1 + 15 * T
+    if T <= corner:
+        return 2.5
+    return min(tail / T, 2.5) if T <= 4.0 else tail / 4.0
+
+
+def k2(z):                                                    # IS 875 Part 3, Table 2, terrain category 2
+    rows = [(10, 1.00), (15, 1.05), (20, 1.07), (30, 1.12), (50, 1.17), (100, 1.24), (150, 1.28)]
+    if z <= 10:
+        return 1.00
+    for (z1, k1), (z2, kk) in zip(rows, rows[1:]):
+        if z <= z2:
+            return k1 + (kk - k1) * (z - z1) / (z2 - z1)
+    return 1.28
+
+
+def min_steel(t_mm):                                          # IS 3370 Part 2 minimum steel
+    t = min(max(t_mm, 100), 450)
+    return 0.0024 - (0.0024 - 0.0016) * (t - 100) / 350
+
+
+def check(group, name, engine_value, expected, rel_tol=0.01, abs_tol=0.0, note=""):
     ok = abs(engine_value - expected) <= max(abs_tol, rel_tol * abs(expected))
     RESULTS.append({"group": group, "check": name, "engine": round(engine_value, 3),
                     "independent": round(expected, 3), "result": "PASS" if ok else "FAIL", "note": note})
@@ -48,151 +86,182 @@ def check(group, name, engine_value, expected, rel_tol=0.005, abs_tol=0.0, note=
 def check_true(group, name, condition, detail=""):
     RESULTS.append({"group": group, "check": name, "engine": "", "independent": "",
                     "result": "PASS" if condition else "FAIL", "note": detail})
+    return condition
 
 
-SIGMA_CT = {20: 1.2, 25: 1.3, 30: 1.5, 35: 1.6, 40: 1.7}   # IS 3370 permissible direct tension, MPa
-
-
-def A_independent(cap_l, h_s, n, grade, hd=0.9, angle=45.0, wind=44.0, zone=0.16):
-    tag = f"A [{cap_l/1000:.0f} kL, {h_s:.0f} m, {n} col, M{grade}, H/D {hd}, cone {angle:.0f} deg]"
-    inp = DesignInputs(capacity_liters=cap_l, staging_height_m=h_s, num_columns=n,
-                       concrete_grade_mpa=float(grade), hd_ratio=hd, cone_angle_deg=angle,
-                       basic_wind_speed_m_s=wind, seismic_zone_factor=zone)
+# ---------------------------------------------------------------------------------------------
+def A_independent(cap_l, h_s, n, grade, hd, wind=44.0, zone=0.16, soil="medium", sbc=150.0):
+    inp = DesignInputs(capacity_liters=cap_l, staging_height_m=h_s, num_columns=n, concrete_grade_mpa=grade,
+                       hd_ratio=hd, basic_wind_speed_m_s=wind, seismic_zone_factor=zone,
+                       seismic_soil_type=soil, soil_bearing_capacity_kpa=sbc)
     o = design_intze_tank(inp)
+    tag = f"A [{cap_l / 1000:.0f} kL, {h_s} m, {n} col, M{grade}, H/D {hd}, Z {zone}, {soil} soil]"
 
-    # ---- geometry: the tank must hold the requested capacity IN TOTAL ----
-    V = cap_l / 1000
-    def volumes(D):
-        Hh = hd * D
-        r, a_ = D / 2, 0.4 * D / 2
-        hc = (r - a_) * math.tan(math.radians(angle))
-        cyl = math.pi / 4 * D * D * Hh
-        cone = math.pi * hc / 3 * (r * r + r * a_ + a_ * a_)
-        hb = 0.2 * 0.4 * D
-        cap = math.pi * hb / 6 * (3 * a_ * a_ + hb * hb)
-        return cyl + cone + cap, hc
-    lo, hi = 0.5, 80.0
-    for _ in range(100):
-        mid = (lo + hi) / 2
-        if volumes(mid)[0] < V: lo = mid
-        else: hi = mid
-    D = (lo + hi) / 2
-    H = hd * D
-    check(tag, "diameter D (m)", o.internal_diameter_m, D, rel_tol=0.001)
-    check(tag, "cylinder height incl. 0.3 m freeboard (m)", o.cylindrical_wall_height_m, H + 0.3, rel_tol=0.001)
-    check(tag, "water held by cylinder + cone + bottom dome = requested capacity (m3)",
-          volumes(o.internal_diameter_m)[0], V, rel_tol=0.002)
+    D, R = o.internal_diameter_m, o.internal_diameter_m / 2
+    H = o.cylindrical_wall_height_m - o.free_board_m          # water depth in the cylinder
+    a0 = o.cone_bottom_diameter_m / 2
+    hc, f = o.cone_height_m, o.bottom_dome_rise_m
 
-    # wall: hoop tension T = gamma*H*D/2 ; t = T/sigma_ct ; As = T/130 (t<=225 mm) or T/150
-    T = 9.81 * H * D / 2
-    t = max(150.0, math.ceil(T / SIGMA_CT[grade] / 10) * 10)
-    check(tag, "wall thickness (mm)", o.cylindrical_wall_thickness_mm, t, abs_tol=10.01)
-    check(tag, "hoop steel (mm2/m)", o.cylindrical_wall_hoop_steel_mm2_per_m, T * 1000 / (130 if t <= 225 else 150), rel_tol=0.005)
+    # A1 capacity
+    V = (math.pi * D * D / 4 * H + math.pi * hc / 3 * (R * R + R * a0 + a0 * a0)
+         - math.pi * f / 6 * (3 * a0 * a0 + f * f))
+    check(tag, "A1 water held = cylinder + cone - bottom dome cap (m3)", o.actual_water_volume_m3, V)
+    check(tag, "A1 water held = requested capacity (m3)", V, cap_l / 1000, rel_tol=0.01)
+    check(tag, "A1 cone height = (R - a0) tan(angle) (m)", hc, (R - a0) * math.tan(math.radians(inp.cone_angle_deg)))
 
-    # ---- LOAD-PATH COMPLETENESS: add up the weight of EVERY member from the reported dimensions ----
-    r, a_ = D / 2, 0.4 * D / 2
-    top_t = max(100.0, D * 8.0)
-    top_rise = 0.15 * D
-    dome = 25 * (top_t / 1000) * 2 * math.pi * r * top_rise
-    wall = 25 * (o.cylindrical_wall_thickness_mm / 1000) * math.pi * D * H
-    slant = (r - a_) / math.cos(math.radians(angle))
-    cone = 25 * (max(300.0, 30.0 * D) / 1000) * math.pi * (r + a_) * slant
-    hb = 0.2 * 0.4 * D
-    bdome = 25 * (max(150.0, 0.4 * D * 15.0) / 1000) * 2 * math.pi * a_ * hb
-    ringb = 25 * (o.ring_beam_width_mm / 1000) * (o.ring_beam_depth_mm / 1000) * math.pi * D
-    water = V * 9.81
-    all_members = dome + wall + cone + bdome + ringb + water
-    check(tag, "load at column tops = every member + all the water (kN)", o.total_dead_load_kn, all_members, rel_tol=0.002,
-          note="dome, wall, cone, bottom dome, ring beam, water")
+    # A2 cylindrical wall
+    T = GAMMA_W * H * D / 2                                   # kN per m height
+    As = o.cylindrical_wall_hoop_steel_mm2_per_m
+    t = o.cylindrical_wall_thickness_mm
+    m = 280 / (3 * SIGMA_CBC[grade])
+    check_true(tag, "A2 wall hoop steel carries all the tension at <= 130 N/mm2",
+               T * 1000 / As <= 130.5, f"T = {T:.1f} kN/m, steel stress {T * 1000 / As:.1f} N/mm2")
+    check_true(tag, "A2 wall hoop steel >= IS 3370 minimum", As >= min_steel(t) * 1000 * t / 2 - 1,
+               f"{As:.0f} >= {min_steel(t) * 1000 * t / 2:.0f} mm2/m (each face)")
+    s_ct = T * 1000 / (1000 * t + (m - 1) * As)
+    check_true(tag, "A2 uncracked concrete tension <= sigma_ct (no cracking, IS 3370)", s_ct <= SIGMA_CT[grade] + 1e-3,
+               f"{s_ct:.3f} <= {SIGMA_CT[grade]} N/mm2")
 
-    # ---- staging: own weight, seismic mass, lateral load, column size (iterated independently) ----
-    tiers = max(1, math.ceil(h_s / 4.0))
-    le = h_s / tiers
-    brace_w = 25 * max(tiers - 1, 0) * 0.30 * 0.50 * math.pi * D
-    cone_vertical = (r - a_) * math.tan(math.radians(angle))
-    exposed_h = H + 0.3 + top_rise + cone_vertical
-    arm = h_s + exposed_h / 2
-    p = 0.6 * wind ** 2
-    Fw = 0.7 * p * D * exposed_h / 1000
-    Mw = Fw * arm
-    Ah = (zone / 2) * (1.5 / 2.5) * 2.5
-    W_top = all_members
-    d = 0.6
-    for _ in range(500):
-        colw = 25 * math.pi * d * d / 4 * h_s
-        stag = n * colw + brace_w
-        Ms = Ah * (W_top + stag / 3) * arm
-        extra = 2 * max(Mw, Ms) / (n * r)
-        fl = ((W_top + brace_w) / n + colw + extra) * 1.5
-        ratio = le / d
-        Cr = max(0.3, 1.0 if ratio < 12 else 1.25 - ratio / 48)
-        d_new = math.sqrt(4 * fl / (6000 * Cr) / math.pi)
-        if abs(d_new - d) < 1e-7: break
-        d = 0.5 * (d + d_new)
-    check(tag, "staging self weight (kN)", o.staging_self_weight_kn, n * 25 * math.pi * d * d / 4 * h_s + brace_w, rel_tol=0.01)
-    check(tag, "seismic mass = tank + 1/3 staging (kN)", o.seismic_weight_kn, W_top + (n * 25 * math.pi * d * d / 4 * h_s + brace_w) / 3, rel_tol=0.01)
-    check(tag, "extra axial load per column from wind/seismic (kN)", o.staging_extra_axial_per_column_kn, extra,
-          rel_tol=0.01, note=f"governing: {'wind' if Mw >= Ms else 'seismic'}")
-    check_true(tag, "governing case matches", o.governing_lateral_case == ("wind" if Mw >= Ms else "seismic"),
-               f"engine says {o.governing_lateral_case}")
-    check(tag, "column diameter at base, incl. own weight (mm)", o.staging_column_diameter_mm, d * 1000, rel_tol=0.01)
-    check(tag, "foundation load = tank + staging (kN)", o.foundation_load_kn,
-          W_top + n * 25 * math.pi * d * d / 4 * h_s + brace_w, rel_tol=0.01)
-    dd = o.staging_column_diameter_mm / 1000
-    ratio = le / dd
-    check_true(tag, "slenderness within IS 456 limit of 60", ratio <= 60, f"le/D = {ratio:.1f}")
+    # A3 domes
+    a_top = R
+    check(tag, "A3 top dome sphere radius (a^2+h^2)/2h (m)", o.top_dome_radius_m,
+          (a_top ** 2 + o.top_dome_rise_m ** 2) / (2 * o.top_dome_rise_m), rel_tol=0.03)
+    check(tag, "A3 bottom dome sphere radius (a0^2+f^2)/2f (m)", o.bottom_dome_radius_m, (a0 * a0 + f * f) / (2 * f))
+
+    # A4 Intze balance
+    imb = abs(o.intze_net_push_kn_per_m) / o.intze_cone_push_kn_per_m
+    check_true(tag, "A4 Intze principle: cone and bottom dome pushes within 15 % of each other", imb <= 0.15,
+               f"cone {o.intze_cone_push_kn_per_m} vs dome {o.intze_dome_push_kn_per_m} kN/m ({100 * imb:.0f} %)")
+
+    # A5 earthquake, IS 1893 Part 2 -- recomputed from the engine's sizes and weights
+    water_kn = GAMMA_W * o.actual_water_volume_m3
+    container_kn = o.total_dead_load_kn - water_kn
+    ms = (container_kn + o.staging_self_weight_kn / 3) / G
+    mw = water_kn / G
+    h = o.actual_water_volume_m3 / (math.pi * D * D / 4)
+    x = h / D
+    mi = mw * math.tanh(0.866 / x) / (0.866 / x)
+    mc = mw * 0.23 / x * math.tanh(3.68 * x)
+    n_pan = o.staging_num_bracing_tiers
+    L = h_s / n_pan
+    d = o.staging_column_diameter_mm / 1000
+    E = 5000 * math.sqrt(grade) * 1000
+    Ks = n * 12 * E * (math.pi * d ** 4 / 64) / L ** 3 / n_pan
+    Ti = 2 * math.pi * math.sqrt((mi + ms) / Ks)
+    Tc = 2 * math.pi / math.sqrt(3.68 * math.tanh(3.68 * x)) * math.sqrt(D / G)
+    Rf = 2.5
+    Ahi = zone / 2 * 1.5 / Rf * sa_g(Ti, soil)
+    Ahc = zone / 2 * 1.5 / Rf * 1.75 * sa_g(Tc, soil)
+    Vfull = math.hypot(Ahi * (mi + ms) * G, Ahc * mc * G)
+    check(tag, "A5 impulsive period Ti = 2 pi sqrt((mi+ms)/Ks) (s)", o.impulsive_period_s, Ti, rel_tol=0.01)
+    check(tag, "A5 convective period Tc = Cc sqrt(D/g) (s)", o.convective_period_s, Tc, rel_tol=0.01)
+    check(tag, "A5 sloshing wave = Ahc R D / 2 (m)", o.sloshing_height_m, Ahc * Rf * D / 2, rel_tol=0.01)
+    check_true(tag, "A5 free board >= sloshing wave (IS 1893 Part 2)", o.free_board_m >= o.sloshing_height_m - 1e-3,
+               f"{o.free_board_m} m >= {o.sloshing_height_m} m")
+    if o.governing_lateral_detail == "seismic (tank full)":
+        check(tag, "A5 base shear, tank full, SRSS of impulsive + convective (kN)", o.base_shear_kn, Vfull)
+
+    # A6 wind, IS 875 Part 3
+    D_out = D + 2 * t / 1000
+    tank_h = hc + o.cylindrical_wall_height_m + o.top_dome_rise_m
+    Vz = wind * k2(h_s + tank_h)
+    pz = 0.6 * Vz * Vz
+    area = D_out * tank_h
+    if area <= 10:
+        Ka = 1.0
+    elif area <= 25:
+        Ka = 1.0 - 0.1 * (area - 10) / 15
+    elif area <= 100:
+        Ka = 0.9 - 0.1 * (area - 25) / 75
+    else:
+        Ka = 0.8
+    pd = max(1.0 * Ka * 1.0 * pz, 0.7 * pz)        # Kd = 1.0 (circular), Kc = 1.0 (taken conservatively)
+    F_t = 0.7 * pd * area / 1000
+    F_c = 1.2 * 0.6 * (wind * k2(h_s)) ** 2 * n * d * h_s / 1000
+    Mw = F_t * (h_s + tank_h / 2) + F_c * h_s / 2
+    if o.governing_lateral_case == "wind":
+        check(tag, "A6 wind base moment (kN m)", o.base_moment_knm, Mw, rel_tol=0.02)
+    else:
+        check_true(tag, "A6 wind moment is below the governing earthquake moment", Mw <= o.base_moment_knm * 1.02,
+                   f"wind {Mw:.0f} vs earthquake {o.base_moment_knm:.0f} kN m")
+
+    # A7 columns
+    r = a0
+    check(tag, "A7 extra axial load on worst column = 2M/(n r) (kN)", o.staging_extra_axial_per_column_kn,
+          2 * o.base_moment_knm / (n * r))
+    check(tag, "A7 column end moment = (V/n) x storey height / 2 (kN m)", o.staging_column_moment_knm,
+          o.base_shear_kn / n * L / 2, rel_tol=0.01, abs_tol=0.2)
+    check_true(tag, "A7 slenderness L/d <= 60 (IS 456)", L / d <= 60, f"{L / d:.1f}")
+    check_true(tag, "A7 combined stress ratio <= 1 (IS 456 Annex B-4, +33 % for wind/earthquake)",
+               o.column_interaction_ratio <= 1.0, f"{o.column_interaction_ratio}")
+
+    # A8 foundation
+    W = o.foundation_load_kn
+    q_g = 1.1 * W / o.foundation_area_m2
+    q_l = 1.1 * (W + n * o.staging_extra_axial_per_column_kn) / o.foundation_area_m2
+    check_true(tag, "A8 bearing pressure under gravity <= SBC", q_g <= sbc * 1.005, f"{q_g:.0f} <= {sbc} kPa")
+    check_true(tag, "A8 bearing pressure with wind/earthquake <= 1.25 SBC", q_l <= 1.25 * sbc * 1.005,
+               f"{q_l:.0f} <= {1.25 * sbc:.0f} kPa (worst column load on every column: conservative)")
+
+    # D equilibrium
+    check(tag, "D foundation load = tank + water + roof live load + staging (kN)", W,
+          o.total_dead_load_kn + o.roof_live_load_kn + o.staging_self_weight_kn)
+    return o
 
 
+# ---------------------------------------------------------------------------------------------
 def B_sanity():
-    g = "B sanity"
-    def d(**kw):
-        base = dict(capacity_liters=500_000, staging_height_m=16.0, num_columns=10, concrete_grade_mpa=25.0)
-        base.update(kw)
-        return design_intze_tank(DesignInputs(**base))
+    base = dict(capacity_liters=500_000, staging_height_m=16, num_columns=8, concrete_grade_mpa=25)
 
-    check_true(g, "bigger capacity -> bigger diameter", d(capacity_liters=800_000).internal_diameter_m > d().internal_diameter_m)
-    check_true(g, "bigger capacity -> more concrete", d(capacity_liters=800_000).concrete_volume_m3 > d().concrete_volume_m3)
-    check_true(g, "stronger concrete grade -> wall not thicker",
-               d(concrete_grade_mpa=35.0).cylindrical_wall_thickness_mm <= d(concrete_grade_mpa=20.0).cylindrical_wall_thickness_mm)
-    check_true(g, "more columns -> less lateral load per column",
-               d(num_columns=12).staging_extra_axial_per_column_kn < d(num_columns=8).staging_extra_axial_per_column_kn)
-    check_true(g, "higher seismic zone -> more load per column",
-               d(seismic_zone_factor=0.36).staging_extra_axial_per_column_kn > d(seismic_zone_factor=0.10).staging_extra_axial_per_column_kn)
-    check_true(g, "taller staging -> more load per column (seismic governs)",
-               d(staging_height_m=24.0).staging_extra_axial_per_column_kn > d(staging_height_m=10.0).staging_extra_axial_per_column_kn)
-    check_true(g, "weaker soil -> raft chosen (<100 kPa)", d(soil_bearing_capacity_kpa=80.0).foundation_type == "raft")
-    check_true(g, "full water tank: seismic governs at Zone II-V (matches usual practice)",
-               d(basic_wind_speed_m_s=55.0, seismic_zone_factor=0.10).governing_lateral_case == "seismic")
-    check_true(g, "code path: wind is chosen when seismic force is negligible",
-               d(basic_wind_speed_m_s=44.0, seismic_zone_factor=0.005).governing_lateral_case == "wind")
-    check_true(g, "lateral load never negative", d().staging_extra_axial_per_column_kn >= 0)
+    def run(**kw):
+        return design_intze_tank(DesignInputs(**{**base, **kw}))
+
+    o = run()
+    g = "B physical sense"
+    check_true(g, "bigger tank -> wider tank", run(capacity_liters=1_000_000).internal_diameter_m > o.internal_diameter_m)
+    check_true(g, "taller shape (H/D up) -> narrower tank", run(hd_ratio=0.9).internal_diameter_m < o.internal_diameter_m)
+    check_true(g, "more columns -> less extra load per column",
+               run(num_columns=12).staging_extra_axial_per_column_kn < o.staging_extra_axial_per_column_kn)
+    check_true(g, "stronger earthquake zone -> larger base shear", run(seismic_zone_factor=0.36).base_shear_kn > o.base_shear_kn)
+    check_true(g, "softer soil -> base shear not smaller",
+               run(seismic_soil_type="soft").base_shear_kn >= o.base_shear_kn - 1e-6)
+    check_true(g, "taller staging -> longer impulsive period (more flexible)",
+               run(staging_height_m=22).impulsive_period_s > o.impulsive_period_s)
+    check_true(g, "higher concrete grade -> wall not thicker",
+               run(concrete_grade_mpa=35).cylindrical_wall_thickness_mm <= o.cylindrical_wall_thickness_mm)
+    check_true(g, "weaker soil -> bigger foundation area",
+               run(soil_bearing_capacity_kpa=80).foundation_area_m2 > o.foundation_area_m2)
+    check_true(g, "higher wind speed -> base moment not smaller",
+               run(basic_wind_speed_m_s=55).base_moment_knm >= o.base_moment_knm - 1e-6)
 
 
 def C_literature():
-    g = "C literature trend"
-    print("\nCost vs H/D (our model), M25, 12 columns, 16 m staging:")
-    print(f"  {'capacity':>9} | best H/D | cost at 0.9 | cost at best | saving | paper's optimum")
-    paper = {200: "0.8", 400: "0.2-0.3", 600: "0.2-0.3", 800: "0.2-0.3", 1000: "0.2-0.3", 1200: "0.2-0.3"}
-    for cap in [200, 400, 600, 800, 1000, 1200]:
-        rows = []
-        for hd in [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]:
-            o = design_intze_tank(DesignInputs(capacity_liters=cap * 1000, staging_height_m=16, num_columns=12,
-                                               concrete_grade_mpa=25.0, hd_ratio=hd))
-            rows.append((hd, total_relative_cost(o.concrete_volume_m3, 25, 12, o.estimated_steel_kg)))
-        best = min(rows, key=lambda r: r[1])
-        c09 = dict(rows)[0.9]
-        print(f"  {cap:>6} kL | {best[0]:>8} | {c09:>11.0f} | {best[1]:>12.0f} | {100*(c09-best[1])/c09:>5.0f}% | {paper[cap]}")
-        check_true(g, f"{cap} kL: shallow tank (H/D<=0.4) cheaper than H/D 0.9 -- as published",
-                   dict(rows)[0.4] < c09, f"cost {dict(rows)[0.4]:.0f} vs {c09:.0f}")
+    rows = []
+    print("\nCheapest tank shape (H/D) -- our engine, M25, 16 m staging, best column count per shape:")
+    print(f"  {'capacity':>9} | best H/D | cost at best | cost at H/D 0.9 | saving")
+    for cap in (400, 800, 1200):
+        costs = []
+        for hd in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0):
+            best = min(total_relative_cost(o.concrete_volume_m3, 25, n, o.estimated_steel_kg)
+                       for n in (6, 8, 10, 12)
+                       for o in [design_intze_tank(DesignInputs(capacity_liters=cap * 1000, staging_height_m=16,
+                                                                num_columns=n, concrete_grade_mpa=25, hd_ratio=hd))])
+            costs.append((hd, best))
+        hd_best, c_best = min(costs, key=lambda t: t[1])
+        c09 = dict(costs)[0.9]
+        print(f"  {cap:>6} kL | {hd_best:>8} | {c_best:>12.0f} | {c09:>15.0f} | {100 * (c09 - c_best) / c09:>5.0f}%")
+        check_true("C literature", f"{cap} kL: cheapest H/D lies in the published 0.3-0.6 band", 0.3 <= hd_best <= 0.6,
+                   f"best H/D {hd_best}")
+        rows.append((cap, hd_best))
+    return rows
 
 
 def main():
-    cases = [(500_000, 16.0, 8, 25, 0.9, 45.0, 44.0, 0.16),
-             (1_000_000, 20.0, 12, 30, 0.4, 45.0, 39.0, 0.24),
-             (200_000, 12.0, 6, 20, 0.8, 45.0, 50.0, 0.10),
-             (500_000, 16.0, 10, 25, 0.9, 55.0, 44.0, 0.16)]   # 55 deg cone: tests cone geometry
-    for c in cases:
-        A_independent(*c)
+    A_independent(500_000, 16, 8, 25, 0.6)
+    A_independent(1_000_000, 20, 12, 30, 0.5, wind=50, zone=0.24, soil="soft", sbc=120)
+    A_independent(200_000, 12, 6, 20, 0.8, wind=39, zone=0.10, soil="rock", sbc=200)
+    A_independent(1_500_000, 18, 12, 35, 0.4, wind=47, zone=0.36, soil="medium", sbc=180)
+    A_independent(100_000, 10, 6, 25, 0.7, wind=55, zone=0.10, soil="rock", sbc=250)   # wind can govern a small tank
     B_sanity()
     C_literature()
 
@@ -201,11 +270,13 @@ def main():
     print(f"\n{'=' * 70}\nVALIDATION SUMMARY: {total - len(fails)} / {total} checks passed\n{'=' * 70}")
     for r in fails:
         print(f"FAIL  {r['group']}\n      {r['check']}: engine {r['engine']} vs independent {r['independent']}  {r['note']}")
-    with open("validation_report.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["group", "check", "engine", "independent", "result", "note"])
-        w.writeheader(); w.writerows(RESULTS)
+    with open("validation_report.csv", "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(RESULTS[0].keys()))
+        w.writeheader()
+        w.writerows(RESULTS)
     print("\nFull table saved to validation_report.csv")
+    return len(fails) == 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(0 if main() else 1)

@@ -3,16 +3,16 @@
 {% block content %}
 <section class="printable">
   <div class="noprint"><a class="note" href="javascript:history.back()">← back to the options</a></div>
-  <h2>{{ n }} columns, M{{ grade }}</h2>
+  <h2>{{ n }} columns, M{{ grade }}, tank shape H/D {{ inputs.hd_ratio }}</h2>
   <p class="sub">Capacity {{ '%.0f'|format(vals.capacity_kl) }} kL · staging {{ '%.1f'|format(vals.staging_height_m) }} m · wind {{ '%.0f'|format(vals.wind_speed_m_s) }} m/s · seismic factor {{ vals.seismic_zone_factor }} · soil {{ '%.0f'|format(vals.soil_bearing_kpa) }} kPa · relative cost {{ '%.1f'|format(cost) }}</p>
 
   {% if slender %}<div class="alert"><b>Not valid as shown.</b> {{ slender[0] }}</div>{% endif %}
-  {% for w in out.warnings if 'Slenderness' not in w %}<div class="alert"><b>Note.</b> {{ w }}</div>{% endfor %}
+  {% for w in out.warnings if 'NOT valid' not in w %}<div class="alert"><b>Note.</b> {{ w }}</div>{% endfor %}
 
   <div class="card noprint" style="padding:8px">
     <canvas id="tank3d" class="plot3d" role="img" aria-label="3D model of the tank"></canvas>
   </div>
-  <p class="note noprint">Drag to rotate, scroll to zoom. A schematic: column positions and bracing are illustrative.</p>
+  <p class="note noprint">Drag to rotate, scroll to zoom. Drawn to scale from the design: columns stand on the bottom ring circle; bracing beams shown as lines.</p>
 
   <div class="grid g2" style="margin-top:28px">
     {% for title, items in sections %}

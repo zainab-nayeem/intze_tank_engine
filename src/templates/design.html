@@ -26,7 +26,7 @@
 
 <section>
   <h2>Check one design</h2>
-  <p class="sub">Already have a number of columns and a grade in mind? Choose them here to see the full design with the same site values as above, a 3D view and a printable summary.</p>
+  <p class="sub">Already have a number of columns, a grade and a tank shape in mind? Choose them here to see the full design with the same site values as above, a 3D view and a printable summary.</p>
   <form class="card" method="get" action="{{ url_for('design_detail') }}">
     <input type="hidden" name="capacity_kl" value="{{ form.capacity_kl }}">
     <input type="hidden" name="staging_height_m" value="{{ form.staging_height_m }}">
@@ -38,6 +38,8 @@
         <select id="num_columns" name="num_columns">{% for n in (6, 8, 10, 12) %}<option value="{{ n }}" {% if n == 10 %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
       <div class="field"><label for="grade">Concrete grade</label>
         <select id="grade" name="grade">{% for g in (20, 25, 30, 35, 40) %}<option value="{{ g }}" {% if g == 25 %}selected{% endif %}>M{{ g }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="hd_ratio">Tank shape H/D</label>
+        <select id="hd_ratio" name="hd_ratio">{% for h in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0) %}<option value="{{ h }}" {% if h == 0.5 %}selected{% endif %}>{{ h }}{% if h == 0.3 %} (short, wide){% elif h == 1.0 %} (tall, narrow){% endif %}</option>{% endfor %}</select></div>
     </div>
     <button class="btn" type="submit">Show this design</button>
   </form>
@@ -46,14 +48,29 @@
 {% if results %}
 <section>
   <h2>Options</h2>
-  <p class="sub">Cheapest first. More columns lower the load on each column but cost more; a higher grade lowers it a little more. There is no single best answer, so the engineer chooses.{% if dropped %} {{ dropped }} candidate{{ 's' if dropped > 1 }} removed because the real engine showed {{ 'it was' if dropped == 1 else 'they were' }} beaten by another.{% endif %}</p>
+  <p class="sub">Cheapest first. More columns lower the load on each column but cost more; a higher grade lowers it a little more; the tank shape (H/D) changes how wide and tall the tank is. There is no single best answer, so the engineer chooses.{% if dropped %} {{ dropped }} candidate{{ 's' if dropped > 1 }} removed because the real engine showed {{ 'it was' if dropped == 1 else 'they were' }} beaten by another.{% endif %}</p>
   {% for r in results %}
   <div class="card opt">
     <div>
-      <h3>{{ r.num_columns }} columns, M{{ r.concrete_grade_mpa }}</h3>
-      <p>Relative cost {{ '%.1f'|format(r.real_cost) }} · extra axial load {{ '%.0f'|format(r.real_extra_axial_kn) }} kN per column · column diameter {{ '%.0f'|format(r.real_column_dia_mm) }} mm</p>
+      <h3>{{ r.num_columns }} columns, M{{ r.concrete_grade_mpa }}, H/D {{ r.hd_ratio }}</h3>
+      <p>Relative cost {{ '%.1f'|format(r.real_cost) }} · extra axial load {{ '%.0f'|format(r.real_extra_axial_kn) }} kN per column · column diameter {{ '%.0f'|format(r.real_column_dia_mm) }} mm · tank diameter {{ '%.2f'|format(r.real_diameter_m) }} m</p>
     </div>
-    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int) }}">Details and 3D</a>
+    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+{% if ideas %}
+<section>
+  <h2>One idea per tank shape</h2>
+  <p class="sub">The cheapest column count and grade for each tank shape, so the client can compare tanks that look different.</p>
+  {% for r in ideas %}
+  <div class="card opt">
+    <div>
+      <h3>H/D {{ r.hd_ratio }}: {{ '%.2f'|format(r.real_diameter_m) }} m wide × {{ '%.2f'|format(r.wall_height_m) }} m tall</h3>
+      <p>{{ r.num_columns }} columns of {{ '%.0f'|format(r.real_column_dia_mm) }} mm, M{{ r.concrete_grade_mpa }} · concrete {{ '%.0f'|format(r.concrete_m3) }} m³ · steel {{ '%.1f'|format(r.steel_kg / 1000) }} t · relative cost {{ '%.1f'|format(r.real_cost) }}</p>
+    </div>
+    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
   </div>
   {% endfor %}
 </section>
