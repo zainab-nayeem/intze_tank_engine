@@ -29,7 +29,7 @@ DETAIL = ("/design/detail?capacity_kl=500&staging_height_m=16&soil_bearing_kpa=1
 
 # --- not signed in: everything redirects to login
 anon = client()
-for url in ["/overview", "/design", DETAIL, "/regional", "/vendor/plotly.js", "/advice"]:
+for url in ["/overview", "/design", DETAIL, "/regional", "/advice"]:
     r = anon.get(url)
     check(f"signed-out {url[:22]} -> login", r.status_code == 302 and "/login" in r.headers["Location"])
 
@@ -74,6 +74,12 @@ for p in pages:
     outside |= set(re.findall(rb"(?:src|href)=[\"']https?://[^\"']+", p))
 check("no outside links in pages (" + str(len(outside)) + " found)", not outside)
 check("no 'github' text in pages", all(b"github" not in p.lower() for p in pages))
+
+# --- the 3D viewer is the project's own small script, not a third-party library
+js = client("client", "Client@123").get("/static/tank3d.js").data
+check("3D viewer script is served", js.startswith(b"/*") and b"TankViewer" in js)
+check("3D viewer has no third-party licence text", all(w not in js.lower() for w in (b"copyright", b"license", b"github")))
+check("3D viewer is small (own code)", len(js) < 12000)
 
 print(f"\n{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

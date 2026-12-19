@@ -7,7 +7,6 @@ regional_map*.html
 backup_v04/
 backup_v05/
 project_state.json
-plotly.min.js
 regional_map.html
 regional_map_plain.html
 regional_plan.csv

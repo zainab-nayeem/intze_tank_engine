@@ -18,7 +18,7 @@ Credits, libraries and originality statement: see [THIRD_PARTY.md](THIRD_PARTY.m
 
 ## Run it (Windows CMD, from the `src` folder)
 ```
-pip install numpy pandas scikit-learn joblib pymoo plotly flask
+pip install -r ../requirements.txt
 python generate_dataset.py
 python train_surrogate.py
 python validate_engine.py

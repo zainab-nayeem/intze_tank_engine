@@ -282,73 +282,12 @@ def save_outputs(zones, best):
                         "; ".join(zones[j]["name"] for j in g["zones"]), g["staging_m"], d["n"], d["grade"],
                         round(d["col_dia"]), d["foundation"], round(d["axial"]), round(d["volume"], 1),
                         round(d["cost"], 1)])
-    try:
-        import plotly.graph_objects as go
-        fig = go.Figure()
-        for g in best["groups"]:
-            for j in g["zones"]:
-                z = zones[j]
-                fig.add_trace(go.Scattermap(lat=[g["lat"], z["lat"]], lon=[g["lon"], z["lon"]], mode="lines",
-                                            line=dict(width=2, color="#888"), hoverinfo="skip", showlegend=False))
-        fig.add_trace(go.Scattermap(
-            lat=[z["lat"] for z in zones], lon=[z["lon"] for z in zones], mode="markers+text",
-            text=[z["name"].replace("DEMO ", "") for z in zones], textposition="bottom center",
-            marker=dict(size=[max(10, min(40, z["demand_kl_day"] / 40)) for z in zones], color="#2b7de9", opacity=0.75),
-            hovertext=[f"{z['name']}<br>design population {z['design_pop']:.0f}<br>storage {z['storage_kl']:.0f} kL"
-                       for z in zones], hoverinfo="text", name="Zones"))
-        fig.add_trace(go.Scattermap(
-            lat=[g["lat"] for g in best["groups"]], lon=[g["lon"] for g in best["groups"]], mode="markers+text",
-            text=[f"{g['capacity_kl']} kL" for g in best["groups"]], textposition="top center",
-            marker=dict(size=22, color="#e23b3b", symbol="circle"),
-            hovertext=[f"Tank {g['capacity_kl']} kL, staging {g['staging_m']} m, "
-                       f"{g['design']['n']} columns M{g['design']['grade']}" for g in best["groups"]],
-            hoverinfo="text", name="Tanks"))
-        fig.update_layout(map=dict(style="open-street-map",
-                                   center=dict(lat=sum(z["lat"] for z in zones) / len(zones),
-                                               lon=sum(z["lon"] for z in zones) / len(zones)), zoom=12.5),
-                          margin=dict(l=0, r=0, t=40, b=0), height=700,
-                          title=f"Regional plan: {best['k']} tank(s) (zones blue, tanks red)")
-        fig.write_html("regional_map.html", include_plotlyjs="directory")
-        save_plain_map(zones, best)
-        print("\nSaved: regional_plan.csv, regional_map_plain.html, regional_map.html (street map, needs internet)")
-    except Exception as e:                                   # map is a bonus; never block the plan
-        print(f"\nSaved: regional_plan.csv  (map skipped: {e})")
-
-
-def save_plain_map(zones, best):
-    """Offline map (no tiles needed): zones, tanks and service links on lat/lon axes."""
-    fig = build_plain_map_figure(zones, best)
-    fig.write_html("regional_map_plain.html", include_plotlyjs="directory")   # keeps the page itself clean
-
-
-def build_plain_map_figure(zones, best):
-    import plotly.graph_objects as go
-    fig = go.Figure()
-    for g in best["groups"]:
-        for j in g["zones"]:
-            z = zones[j]
-            fig.add_trace(go.Scatter(x=[g["lon"], z["lon"]], y=[g["lat"], z["lat"]], mode="lines",
-                                     line=dict(width=2, color="#9aa0a6"), hoverinfo="skip", showlegend=False))
-    fig.add_trace(go.Scatter(
-        x=[z["lon"] for z in zones], y=[z["lat"] for z in zones], mode="markers+text",
-        text=[z["name"].replace("DEMO ", "") for z in zones], textposition="bottom center",
-        marker=dict(size=[max(14, min(46, z["demand_kl_day"] / 35)) for z in zones], color="#2b7de9", opacity=0.75),
-        hovertext=[f"{z['name']}<br>design population {z['design_pop']:.0f}<br>storage {z['storage_kl']:.0f} kL"
-                   for z in zones], hoverinfo="text", name="Zones (size = demand)"))
-    fig.add_trace(go.Scatter(
-        x=[g["lon"] for g in best["groups"]], y=[g["lat"] for g in best["groups"]], mode="markers+text",
-        text=[f"{g['capacity_kl']} kL" for g in best["groups"]], textposition="top center",
-        marker=dict(size=20, color="#e23b3b", symbol="star"),
-        hovertext=[f"Tank {g['capacity_kl']} kL, staging {g['staging_m']} m, {g['design']['n']} columns "
-                   f"M{g['design']['grade']}" for g in best["groups"]], hoverinfo="text", name="Tanks"))
-    mean_lat = sum(z["lat"] for z in zones) / len(zones)
-    fig.update_layout(
-        title=f"Regional plan: {best['k']} tank(s)  (blue = zones, red stars = tanks, grey = service links)",
-        xaxis=dict(title="longitude", showgrid=True, gridcolor="#e6e6e6"),
-        yaxis=dict(title="latitude", showgrid=True, gridcolor="#e6e6e6",
-                   scaleanchor="x", scaleratio=1 / math.cos(math.radians(mean_lat))),
-        plot_bgcolor="white", paper_bgcolor="white", height=700, margin=dict(l=60, r=20, t=60, b=50))
-    return fig
+    from map_svg import regional_svg
+    with open("regional_map.html", "w", encoding="utf-8") as f:
+        f.write("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Regional plan</title></head>"
+                f"<body style='font-family:Arial,sans-serif;margin:16px'><h2>Regional plan: {best['k']} tank(s)</h2>"
+                + regional_svg(zones, best, width=800, height=600) + "</body></html>")
+    print("\nSaved: regional_plan.csv, regional_map.html")
 
 
 if __name__ == "__main__":

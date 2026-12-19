@@ -30,7 +30,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import construction_tracker as ct
 import optimizer as opt
 import regional_planner as rp
-import visualize_tank as vt
+from map_svg import regional_svg
+from tank_geometry import build_scene
 from cost_model import total_relative_cost
 from intze_design_engine import design_intze_tank
 from models import DesignInputs
@@ -216,19 +217,6 @@ def design():
                            dropped=dropped, limits=DESIGN_LIMITS)
 
 
-# ------------------------------------------------------------ vendor script (not stored in the project)
-@app.route("/vendor/plotly.js")
-@need("view")
-def vendor_plotly():
-    """Serves the Plotly.js file from the installed plotly package, so the pages
-    work offline and the project repository does not contain a copy of the library."""
-    import plotly
-    path = os.path.join(os.path.dirname(plotly.__file__), "package_data", "plotly.min.js")
-    if not os.path.exists(path):
-        abort(404)
-    return send_file(path, mimetype="application/javascript", max_age=86400)
-
-
 # ------------------------------------------------------------ design detail (3D + printable summary)
 OUTPUT_ROWS = [
     ("Geometry", [
@@ -282,7 +270,7 @@ def design_detail():
         basic_wind_speed_m_s=vals["wind_speed_m_s"], seismic_zone_factor=vals["seismic_zone_factor"])
     out = design_intze_tank(inputs)
     cost = total_relative_cost(out.concrete_volume_m3, grade, n, out.estimated_steel_kg)
-    fig = vt.make_single_figure(inputs, out, cost)
+    scene = build_scene(inputs, out)
     sections = []
     for title, rows in OUTPUT_ROWS:
         items = []
@@ -296,7 +284,7 @@ def design_detail():
         sections.append((title, items))
     slender = [w for w in out.warnings if "Slenderness" in w]
     return render_template("detail.html", page="design", inputs=inputs, out=out, cost=cost,
-                           sections=sections, fig_json=fig.to_json(), vals=vals, n=n, grade=grade,
+                           sections=sections, scene_json=json.dumps(scene), vals=vals, n=n, grade=grade,
                            slender=slender)
 
 
@@ -331,7 +319,7 @@ def regional():
                       "Increase the radius, allow bigger tanks or add zones.", "error")
             else:
                 best = min(arrangements, key=rp.total)
-                fig = rp.build_plain_map_figure(zones, best)
+                map_svg = regional_svg(zones, best)
                 tanks = []
                 for i, grp in enumerate(sorted(best["groups"], key=lambda g_: g_["zones"]), 1):
                     d = grp["design"]
@@ -348,7 +336,7 @@ def regional():
                     b2 = min(arrangements, key=lambda a_: rp.total(a_, oh))
                     sens.append({"oh": oh, "k": b2["k"], "total": rp.total(b2, oh)})
                 result = {"zones": zones, "tanks": tanks, "best": best, "total": rp.total(best),
-                          "by_k": by_k, "sens": sens, "fig_json": fig.to_json(),
+                          "by_k": by_k, "sens": sens, "map_svg": map_svg,
                           "years": rp.DESIGN_YEARS, "frac": rp.STORAGE_FRACTION,
                           "radius": rp.MAX_SERVICE_RADIUS_KM, "overhead": rp.SITE_OVERHEAD}
         except SystemExit as e:

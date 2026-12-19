@@ -10,7 +10,7 @@
   {% for w in out.warnings if 'Slenderness' not in w %}<div class="alert"><b>Note.</b> {{ w }}</div>{% endfor %}
 
   <div class="card noprint" style="padding:8px">
-    <div id="tank3d" class="plot3d" role="img" aria-label="3D model of the tank"><p class="note plot-fallback">Loading the 3D model… If nothing appears, your browser may have 3D (WebGL) turned off; the numbers below are still complete.</p></div>
+    <canvas id="tank3d" class="plot3d" role="img" aria-label="3D model of the tank"></canvas>
   </div>
   <p class="note noprint">Drag to rotate, scroll to zoom. A schematic: column positions and bracing are illustrative.</p>
 
@@ -29,23 +29,13 @@
     <h3 style="margin-bottom:14px">Assumptions used for this design</h3>
     <ul class="assump">{% for a in out.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
   </div>
-  <p class="note" style="margin-top:18px">Decision-support only. Costs are relative (illustrative), wind and seismic use simplified static methods, and several members (ring beam, cone, raft, bracing) use placeholder rules. A licensed structural engineer must check and sign off any design before use.</p>
+  <p class="note" style="margin-top:18px">Decision-support only. Costs are relative (illustrative), wind and seismic use simplified static methods, and several members (ring beam, cone, raft, bracing) use simplified sizing rules. A licensed structural engineer must check and sign off any design before use.</p>
   <p class="noprint" style="margin-top:24px"><button class="btn primary" type="button" onclick="window.print()">Print or save as PDF</button></p>
 </section>
-<script src="{{ url_for('vendor_plotly') }}"></script>
+<script src="{{ url_for('static', filename='tank3d.js') }}"></script>
 <script>
-  var fig = {{ fig_json|safe }};
-  fig.layout.autosize = true;
-  delete fig.layout.height;
-  var box = document.getElementById('tank3d');
-  function draw() {
-    box.innerHTML = '';
-    Plotly.newPlot(box, fig.data, fig.layout, {responsive: true, displaylogo: false});
-  }
   window.addEventListener('load', function () {
-    draw();
-    setTimeout(function () { Plotly.Plots.resize(box); }, 300);
-    setTimeout(function () { Plotly.Plots.resize(box); }, 1200);
+    TankViewer(document.getElementById('tank3d'), {{ scene_json|safe }});
   });
 </script>
 {% endblock %}
