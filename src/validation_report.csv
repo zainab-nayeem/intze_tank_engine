@@ -130,4 +130,10 @@ E site and supply,"Hazen-Williams friction, 100 L/s, 300 mm, 1 km (m)",6.42,6.42
 E site and supply,chosen pipe keeps velocity <= 1.5 m/s and Q = A v,,,PASS,"300 mm, 1.41 m/s"
 E site and supply,spanning tree is not longer than a star from the source,,,PASS,8849 m vs 17827 m
 E site and supply,every tank is connected exactly once,,,PASS,
+E site and supply,Census data adds up to India's 2011 population,1210854977,1210854977,PASS,
+E site and supply,point in Kolkata falls in Kolkata district,,,PASS,Kolkata
+E site and supply,point in Bengaluru falls in Bangalore district,,,PASS,Bangalore
+E site and supply,point in Gangtok falls in East District district,,,PASS,East District
+E site and supply,point in Patna falls in Patna district,,,PASS,Patna
+E site and supply,population = area x district density x growth,4590,4590.445,PASS,
 E site and supply,staging = rise + residual head + friction (m),25.6,25.6,PASS,

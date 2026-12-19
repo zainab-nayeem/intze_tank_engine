@@ -24,7 +24,7 @@ import secrets
 from contextlib import redirect_stdout
 from functools import wraps
 
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
+from flask import (Flask, abort, jsonify, flash, g, redirect, render_template, request,
                    send_file, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -35,6 +35,8 @@ import codes
 import india_locations as loc
 import hydraulics
 import bar_substitution as bs
+import census_lookup
+from location_input import polygon_area_km2
 from map_svg import regional_svg
 from tank_geometry import build_scene
 from cost_model import total_relative_cost
@@ -383,6 +385,35 @@ def design_detail():
     return render_template("detail.html", page="design", inputs=inputs, out=out, cost=cost,
                            sections=sections, scene_json=json.dumps(scene), vals=vals, n=n, grade=grade,
                            slender=slender)
+
+
+# ------------------------------------------------------------ map: draw zones, auto population and ground level
+@app.route("/map")
+@need("view")
+def map_page():
+    return render_template("map.html", page="map", towns=[(t[0], t[2], t[3]) for t in loc.TOWNS],
+                           soil_types=list(codes.TYPICAL_SBC_KPA))
+
+
+@app.route("/api/zone")
+@need("view")
+def api_zone():
+    """Area, centre, Census population estimate and code site values for a drawn zone.
+    polygon = 'lat lon;lat lon;...' (the same format as the zone CSV)."""
+    try:
+        pts = [tuple(float(v) for v in p.split()) for p in request.args.get("polygon", "").split(";") if p.strip()]
+        if len(pts) < 3 or len(pts) > 200 or any(len(p) != 2 for p in pts):
+            raise ValueError
+        area = polygon_area_km2(pts)
+        lat = sum(p[0] for p in pts) / len(pts)
+        lon = sum(p[1] for p in pts) / len(pts)
+    except ValueError:
+        return jsonify({"error": "Give at least 3 corners as 'lat lon;lat lon;...'."}), 400
+    est = census_lookup.estimate(lat, lon, area)
+    site = loc.site_from_point(lat, lon)
+    return jsonify({"area_km2": round(area, 4), "lat": round(lat, 5), "lon": round(lon, 5), "census": est,
+                    "site": {"zone": site["seismic_zone"], "Z": site["seismic_zone_factor"],
+                             "wind": site["wind_speed_m_s"], "note": site["note"], "warning": site["warning"]}})
 
 
 # ------------------------------------------------------------ regional planner

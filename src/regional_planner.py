@@ -113,6 +113,7 @@ def load_zones_from_reader(f):
             if poly:
                 pts = [tuple(float(x) for x in p.split()) for p in poly.split(";")]
                 area = polygon_area_km2(pts)
+                z["polygon"] = pts
                 lat = sum(p[0] for p in pts) / len(pts)
                 lon = sum(p[1] for p in pts) / len(pts)
                 z["notes"].append(f"area {area:.2f} km2 from drawn polygon")

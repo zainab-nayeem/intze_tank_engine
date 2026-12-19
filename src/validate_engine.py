@@ -32,7 +32,7 @@ Four kinds of checks:
      load = tank + water + roof live load + staging.
 
   E. SITE AND WATER SUPPLY -- town look-ups return the values printed in the IS 875 / IS 1893
-     town lists; Hazen-Williams loss recomputed by hand; the minimum spanning tree is never
+     town lists; the Census data adds up to India's 2011 total and finds the right district; Hazen-Williams loss recomputed by hand; the minimum spanning tree is never
      longer than joining every tank straight to the source; staging = rise + residual + friction.
 
 What this does NOT prove: that the engine equals a full design office calculation
@@ -286,6 +286,17 @@ def E_site_and_supply():
     check_true(g, "spanning tree is not longer than a star from the source", net["total_length_m"] <= star + 1,
                f"{net['total_length_m']} m vs {star:.0f} m")
     check_true(g, "every tank is connected exactly once", len(net["pipes"]) == len(tanks))
+    import census_lookup as cl
+    check(g, "Census data adds up to India's 2011 population", sum(d["pop2011"] for d in cl._data()), 1210854977, rel_tol=0)
+    for city, lat, lon, district in [("Kolkata", 22.57, 88.36, "Kolkata"), ("Bengaluru", 12.97, 77.59, "Bangalore"),
+                                     ("Gangtok", 27.33, 88.61, "East District"), ("Patna", 25.59, 85.14, "Patna")]:
+        d = cl.district_at(lat, lon)
+        check_true(g, f"point in {city} falls in {district} district", d is not None and d["district"] == district,
+                   d["district"] if d else "none")
+    e = cl.estimate(25.59, 85.14, 2.0)
+    d = cl.district_at(25.59, 85.14)
+    check(g, "population = area x district density x growth", e["population"],
+          2.0 * d["pop2011"] / d["area_km2"] * d["growth_2011_2026"], rel_tol=0.001)
     z = {"name": "Z", "lat": 0.0, "lon": 0.01, "ground_m": 130, "design_pop": 20000, "demand_kl_day": 2700, "storeys": 2}
     need, _, rows = hy.staging_needed({"lat": 0.0, "lon": 0.0, "ground_m": 124}, [z])
     check(g, "staging = rise + residual head + friction (m)", need, 6 + 12 + rows[0]["friction_m"], abs_tol=0.02)

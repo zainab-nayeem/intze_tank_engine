@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Map · Intze Tank Platform{% endblock %}
+{% block content %}
+<section>
+  <h2>Draw the service area</h2>
+  <p class="sub">Go to the town, place the water source, and draw each zone by clicking its corners. For every zone the platform works out the area, estimates the population from Census 2011 (district density, grown to 2026), reads the seismic zone and wind speed from the IS code town lists, and fetches the ground level. Check the numbers, change any you know better, then plan the tanks. Needs the internet for the map pictures and ground levels; without it, type the zones on the Regional page instead.</p>
+
+  <div class="card" style="padding:14px">
+    <div class="row" style="align-items:flex-end">
+      <div class="field"><label for="goto">Go to town</label>
+        <select id="goto"><option value="">(choose)</option>{% for t in towns %}<option value="{{ t[1] }},{{ t[2] }}">{{ t[0] }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="ll">or latitude, longitude</label><input id="ll" placeholder="27.19, 88.50"></div>
+      <div class="field"><button class="btn" type="button" id="go">Go</button></div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0">
+      <button class="btn" type="button" id="m_source">Place water source</button>
+      <button class="btn" type="button" id="m_zone">Draw a zone</button>
+      <button class="btn" type="button" id="undo">Undo corner</button>
+      <button class="btn primary" type="button" id="finish">Finish zone</button>
+      <button class="btn" type="button" id="zin">+</button>
+      <button class="btn" type="button" id="zout">−</button>
+    </div>
+    <p class="note" id="hint">Drag to move the map, scroll to zoom.</p>
+    <canvas id="map" style="width:100%;height:520px;display:block;border-radius:10px;cursor:crosshair;touch-action:none"></canvas>
+    <p class="note" style="margin-top:6px">Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Ground levels: Open-Meteo (Copernicus 90 m terrain model). Population: Census of India 2011; district boundaries by DataMeet (CC BY 4.0).</p>
+  </div>
+</section>
+
+<section>
+  <h2>Source and zones</h2>
+  <div class="card">
+    <table class="kv" id="tbl">
+      <tr><td><b>name</b></td><td><b>area km²</b></td><td><b>population</b></td><td><b>ground m</b></td><td><b>soil</b></td><td><b>storeys</b></td><td></td></tr>
+    </table>
+    <div id="notes"></div>
+    <form method="post" action="{{ url_for('regional') }}" id="planform" style="margin-top:14px">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="zones" id="zones_csv">
+      <button class="btn primary" type="submit" id="plan">Plan the tanks</button>
+    </form>
+  </div>
+</section>
+
+<script src="{{ url_for('static', filename='mapdraw.js') }}"></script>
+<script>
+(function () {
+  var SOILS = {{ soil_types|tojson }};
+  var rows = [];          // one per zone: {name, points, area, lat, lon, pop, ground, soil, storeys}
+  var src = null;         // {name, lat, lon, ground}
+  var hint = document.getElementById('hint');
+  var map = MapDraw(document.getElementById('map'), { lat: 26.72, lon: 88.43, zoom: 13, onChange: changed });
+
+  function say(t) { hint.textContent = t; }
+  function changed(kind, obj) {
+    if (kind === 'source') {
+      src = { name: 'Source', lat: obj.lat, lon: obj.lon, ground: '' };
+      say('Source placed. Fetching its ground level...');
+      fetchElevations([[obj.lat, obj.lon]]).then(function (e) { src.ground = Math.round(e[0] * 10) / 10; say('Source placed.'); render(); })
+        .catch(function () { say('Could not reach the elevation service: type the ground level in the table.'); render(); });
+      render();
+    }
+    if (kind === 'zone') addZone(obj);
+  }
+  function addZone(zn) {
+    var r = { name: zn.name, points: zn.points, area: '', pop: '', ground: '', soil: 'medium clay / silt', storeys: 2, note: '' };
+    rows.push(r); render();
+    var poly = zn.points.map(function (p) { return p[0] + ' ' + p[1]; }).join(';');
+    fetch('{{ url_for("api_zone") }}?polygon=' + encodeURIComponent(poly)).then(function (x) { return x.json(); }).then(function (j) {
+      if (j.error) { r.note = j.error; render(); return; }
+      r.area = j.area_km2; r.lat = j.lat; r.lon = j.lon;
+      if (j.census.found) r.pop = j.census.population;
+      r.note = (j.census.note || '') + ' Seismic zone ' + j.site.zone + ', wind ' + j.site.wind + ' m/s (' + j.site.note + ')' +
+               (j.site.warning ? ' ' + j.site.warning : '');
+      render();
+      return fetchElevations([[j.lat, j.lon]]).then(function (e) { r.ground = Math.round(e[0] * 10) / 10; render(); });
+    }).catch(function () { r.note = (r.note || '') + ' Ground level could not be fetched: type it.'; render(); });
+  }
+
+  function cell(v, key, i, w) { return '<input data-i="' + i + '" data-k="' + key + '" value="' + v + '" style="width:' + w + 'px">'; }
+  function render() {
+    var t = document.getElementById('tbl'), html = t.rows[0].outerHTML;
+    if (src) html += '<tr><td>' + cell(src.name, 'name', -1, 120) + ' (source)</td><td></td><td></td><td>' + cell(src.ground, 'ground', -1, 70) + '</td><td></td><td></td><td></td></tr>';
+    rows.forEach(function (r, i) {
+      var soil = '<select data-i="' + i + '" data-k="soil">' + SOILS.map(function (s) { return '<option' + (s === r.soil ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>';
+      var st = '<select data-i="' + i + '" data-k="storeys">' + [1, 2, 3].map(function (n) { return '<option' + (n == r.storeys ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>';
+      html += '<tr><td>' + cell(r.name, 'name', i, 110) + '</td><td>' + r.area + '</td><td>' + cell(r.pop, 'pop', i, 90) + '</td><td>' +
+              cell(r.ground, 'ground', i, 70) + '</td><td>' + soil + '</td><td>' + st + '</td><td><button class="btn" type="button" data-del="' + i + '">remove</button></td></tr>';
+    });
+    t.innerHTML = html;
+    document.getElementById('notes').innerHTML = rows.map(function (r) { return r.note ? '<p class="note">' + escapeHtml(r.name) + ': ' + escapeHtml(r.note) + '</p>' : ''; }).join('');
+  }
+  function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  document.getElementById('tbl').addEventListener('change', function (e) {
+    var i = e.target.getAttribute('data-i'), k = e.target.getAttribute('data-k');
+    if (i === null) return;
+    var obj = i == -1 ? src : rows[+i];
+    obj[k] = e.target.value;
+    if (k === 'name' && i != -1) { map.zones()[+i].name = e.target.value; map.redraw(); }
+  });
+  document.getElementById('tbl').addEventListener('click', function (e) {
+    var d = e.target.getAttribute('data-del');
+    if (d !== null) { rows.splice(+d, 1); map.removeZone(+d); render(); }
+  });
+  document.getElementById('m_source').onclick = function () { map.setMode('source'); say('Click where the water comes from (intake or treatment plant).'); };
+  document.getElementById('m_zone').onclick = function () { map.setMode('zone'); say('Click the corners of the zone, then press Finish zone.'); };
+  document.getElementById('undo').onclick = function () { map.undoPoint(); };
+  document.getElementById('finish').onclick = function () {
+    if (!map.finishZone()) { say('A zone needs at least 3 corners.'); return; }
+    map.setMode('pan'); say('Zone added. Draw another or plan the tanks.');
+  };
+  document.getElementById('zin').onclick = function () { map.zoomBy(1); };
+  document.getElementById('zout').onclick = function () { map.zoomBy(-1); };
+  document.getElementById('go').onclick = function () {
+    var v = document.getElementById('goto').value || document.getElementById('ll').value;
+    var p = v.split(',').map(parseFloat);
+    if (p.length === 2 && !isNaN(p[0]) && !isNaN(p[1])) map.goTo(p[0], p[1], 14); else say('Choose a town or type "latitude, longitude".');
+  };
+
+  document.getElementById('planform').addEventListener('submit', function (e) {
+    if (!rows.length) { e.preventDefault(); say('Draw at least one zone first.'); return; }
+    var bad = rows.filter(function (r) { return !r.pop || r.ground === ''; });
+    if (bad.length) { e.preventDefault(); say('Fill the population and ground level of ' + bad.map(function (r) { return r.name; }).join(', ') + '.'); return; }
+    var lines = ['name,kind,lat,lon,population,polygon,ground_m,soil_type,storeys,growth_rate_pct,lpcd'];
+    var clean = function (s) { return String(s).replace(/,/g, ' '); };
+    if (src) lines.push([clean(src.name), 'source', src.lat, src.lon, '', '', src.ground === '' ? 0 : src.ground, '', '', '', ''].join(','));
+    rows.forEach(function (r) {
+      var poly = r.points.map(function (p) { return p[0] + ' ' + p[1]; }).join(';');
+      lines.push([clean(r.name), '', '', '', Math.round(r.pop), poly, r.ground, r.soil, r.storeys, 1.5, 135].join(','));
+    });
+    document.getElementById('zones_csv').value = lines.join('\n') + '\n';
+  });
+})();
+</script>
+{% endblock %}

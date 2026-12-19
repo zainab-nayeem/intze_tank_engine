@@ -19,6 +19,10 @@ def regional_svg(zones, best, width=640, height=480, pad=60, network=None):
     src = network["source"] if network else None
     lats = [z["lat"] for z in zones] + [g["lat"] for g in best["groups"]] + ([src["lat"]] if src else [])
     lons = [z["lon"] for z in zones] + [g["lon"] for g in best["groups"]] + ([src["lon"]] if src else [])
+    for z in zones:
+        for la, lo in z.get("polygon") or []:
+            lats.append(la)
+            lons.append(lo)
     lat0 = sum(lats) / len(lats)
     k = math.cos(math.radians(lat0))                     # shrink longitude to true ground distance
 
@@ -66,6 +70,9 @@ def regional_svg(zones, best, width=640, height=480, pad=60, network=None):
     for z in zones:
         zx, zy = xy(z["lat"], z["lon"])
         r = zone_r(z)
+        if z.get("polygon"):                                 # drawn zone: show its outline
+            pts = " ".join(f"{px:.1f},{py:.1f}" for px, py in (xy(a, b) for a, b in z["polygon"]))
+            out.append(f'<polygon points="{pts}" fill="#2b7de9" fill-opacity="0.15" stroke="#2b7de9" stroke-width="1.5"/>')
         out.append(f'<circle cx="{zx:.1f}" cy="{zy:.1f}" r="{r:.1f}" fill="#2b7de9" fill-opacity="0.25" stroke="#2b7de9"/>')
         out.append(f'<text x="{zx:.1f}" y="{zy + r + 14:.1f}" text-anchor="middle" font-size="12" fill="#333" stroke="#fff" stroke-width="3" paint-order="stroke">'
                    f'{escape(z["name"].replace("DEMO ", ""))}</text>')

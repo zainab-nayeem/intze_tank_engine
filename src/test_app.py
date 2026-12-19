@@ -91,12 +91,14 @@ sm = client("manager", "Manager@123")
 check("signed-out POST without token is refused", client().post("/progress", data={}).status_code == 400)
 
 # --- no outside links or GitHub text in any page
+map_page = c.get("/map").data
 pages = [c.get("/design").data, c.get(DETAIL).data, c.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV}).data,
-         c.get("/overview").data]
+         c.get("/overview").data, map_page]
 outside = set()
 for p in pages:
     outside |= set(re.findall(rb"(?:src|href)=[\"']https?://[^\"']+", p))
-check("no outside links in pages (" + str(len(outside)) + " found)", not outside)
+outside.discard(b'href="https://www.openstreetmap.org/copyright')     # map credit required by OpenStreetMap
+check("no outside links in pages, apart from the map credit (" + str(len(outside)) + " found)", not outside)
 check("no 'github' text in pages", all(b"github" not in p.lower() for p in pages))
 
 # --- a project over time (uses a temporary project file, the real one is not touched)
@@ -124,6 +126,23 @@ m.post("/progress", data={"csrf": "t", "stage": "wall", "percent": "10"})
 m.post("/site-data", data={"csrf": "t", "capacity_liters": "700000"})
 check("demand change refused once the wall has started", CT.load_state()["log"][-1]["type"] == "refused")
 CT.STATE_FILE = _saved_state_file
+
+# --- map: draw zones, population from Census 2011, site values
+check("map page shows the OpenStreetMap credit", b"OpenStreetMap" in map_page and b"mapdraw.js" in map_page)
+js = c.get("/static/mapdraw.js").data
+check("map script is our own (no licence text, under 12 kB)",
+      b"MapDraw" in js and len(js) < 12000 and all(w not in js.lower() for w in (b"copyright", b"license", b"github")))
+j = c.get("/api/zone?polygon=26.715 88.425;26.715 88.435;26.725 88.435;26.725 88.425").get_json()
+check("zone API: area of a 1 x 1 km-ish square", 1.0 < j["area_km2"] < 1.3)
+check("zone API: Census district and population found", j["census"]["found"] and j["census"]["population"] > 0)
+check("zone API: seismic zone IV for Siliguri", j["site"]["zone"] == "IV")
+check("zone API refuses a bad polygon", c.get("/api/zone?polygon=1 2;3").status_code == 400)
+check("zone API needs a login", client().get("/api/zone?polygon=1 2;3 4;5 6").status_code == 302)
+csv_from_map = ("name,kind,lat,lon,population,polygon,ground_m,soil_type,storeys,growth_rate_pct,lpcd\n"
+                "Source,source,26.74,88.415,,,118,,,,\n"
+                "Zone A,,,,8000,26.715 88.425;26.715 88.435;26.725 88.435;26.725 88.425,124,soft clay,2,1.5,135\n")
+r = c.post("/regional", data={"csrf": "t", "zones": csv_from_map})
+check("zones drawn on the map plan into tanks", b"Cheapest arrangement" in r.data and b"<polygon" in r.data)
 
 # --- the 3D viewer is the project's own small script, not a third-party library
 js = client("client", "Client@123").get("/static/tank3d.js").data
