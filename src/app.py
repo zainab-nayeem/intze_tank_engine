@@ -34,6 +34,7 @@ import regional_planner as rp
 import codes
 import india_locations as loc
 import hydraulics
+import bar_substitution as bs
 from map_svg import regional_svg
 from tank_geometry import build_scene
 from cost_model import total_relative_cost
@@ -171,8 +172,21 @@ def site_desk():
     if not project_exists():
         return render_template("empty.html", page="site")
     st = get_state()
-    return render_template("site_desk.html", page="site", st=st,
-                           grades=ct.GRADES, weights=ct.STAGE_WEIGHTS)
+    bars = None
+    member = request.args.get("member", "")
+    dias = [int(d) for d in request.args.getlist("dia") if d.isdigit() and int(d) in bs.STANDARD_DIAMETERS_MM]
+    if member:
+        if member not in ("wall", "cone", "ring", "column"):
+            flash("Choose a member from the list.", "error")
+        elif not dias:
+            flash("Tick at least one bar size that is in store.", "error")
+        else:
+            _, out = quiet(ct.plan_design, st)
+            area, extra = bs.from_design(out, member)
+            need, rows = bs.options(member, area, dias, **extra)
+            bars = {"member": member, "label": bs.MEMBER_KINDS[member], "need": need, "rows": rows, "dias": dias}
+    return render_template("site_desk.html", page="site", st=st, grades=ct.GRADES, weights=ct.STAGE_WEIGHTS,
+                           bars=bars, bar_sizes=bs.STANDARD_DIAMETERS_MM, member=member, dias=dias)
 
 
 DESIGN_LIMITS = {
@@ -436,7 +450,14 @@ def advice():
     a = ct.analyse(st)
     st["last_options"] = a["options"]
     ct.save_state(st)
-    return render_template("advice.html", page="advice", st=st, a=a,
+    # before / after: the plan the project started with, and today's plan on today's site data
+    orig_plan = st.get("original_plan") or st["plan"]
+    orig_site = st.get("original_site") or st["site"]
+    i0, o0 = ct._design(orig_site, orig_plan["num_columns"], orig_plan["grade"], orig_plan.get("hd_ratio", 0.4))
+    i1, o1 = ct.plan_design(st)
+    compare = {"before": {"plan": orig_plan, "site": orig_site, "out": o0, "scene": json.dumps(build_scene(i0, o0))},
+               "after": {"plan": st["plan"], "site": st["site"], "out": o1, "scene": json.dumps(build_scene(i1, o1))}}
+    return render_template("advice.html", page="advice", st=st, a=a, compare=compare,
                            plan=st["plan"], locked=ct.locked_columns(st))
 
 

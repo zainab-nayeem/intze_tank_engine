@@ -10,9 +10,14 @@ left, what is the SMALLEST change that keeps the project safe and on cost?"
 Core ideas
   * Stage progress -> overall % complete (weights below are an editable
     assumption, not a standard).
-  * Locks: what is already built cannot change. Column count is locked
-    once foundation work starts; each stage that has started keeps the
+  * Locks: what is already built cannot change. Column count, tank shape
+    and the tank's diameter are locked once foundation work starts (the
+    footings fix the column circle); each stage that has started keeps the
     concrete grade it started with, and its as-built dimensions.
+  * Demand revision: if the town needs more (or less) water after the
+    foundation is built, the diameter stays and the engine finds the new
+    wall height; built columns and foundation are then re-checked.
+    Refused once the cylindrical wall has started.
   * Material shortage is a QUANTITY: concrete stock per grade (m3). A
     grade is usable only if the stock covers everything still to be cast
     in that grade.
@@ -25,7 +30,7 @@ Core ideas
     jacketing (strengthening) estimate.
 
 Everything uses the real engineering engine -- no surrogate -- because
-only ~20 designs exist, so exact evaluation is instant.
+at most 4 x 5 x 8 = 160 designs exist, so exact evaluation takes about a second.
 """
 
 import json
@@ -37,6 +42,7 @@ from datetime import datetime
 from models import DesignInputs
 from intze_design_engine import design_intze_tank
 from cost_model import GRADE_COST_FACTOR
+from optimizer import HD_OPTIONS
 
 STATE_FILE = "project_state.json"
 GRADES = [20, 25, 30, 35, 40]
@@ -57,34 +63,31 @@ DEFAULT_SITE = {
 
 
 # ------------------------------------------------------------------ engine glue
-def _design(site, n, grade):
+def _design(site, n, grade, hd=0.4, geometry=None):
+    """geometry (once the foundation is built): diameter, bottom ring ratio and dome rise
+    are kept as built, so a new capacity changes only the wall height."""
+    g = geometry or {}
     inputs = DesignInputs(
         capacity_liters=site["capacity_liters"], staging_height_m=site["staging_height_m"],
         num_columns=n, soil_bearing_capacity_kpa=site["soil_bearing_kpa"],
-        concrete_grade_mpa=float(grade),
+        concrete_grade_mpa=float(grade), hd_ratio=hd,
         basic_wind_speed_m_s=site["wind_speed_m_s"], seismic_zone_factor=site["seismic_zone_factor"],
+        seismic_soil_type=site.get("seismic_soil_type"),
+        fixed_diameter_m=g.get("diameter_m"), cone_bottom_ratio=g.get("cone_bottom_ratio"),
+        bottom_dome_rise_ratio=g.get("bottom_rise_ratio"),
     )
     return inputs, design_intze_tank(inputs)
 
 
 def stage_volumes(inputs, out):
-    """Concrete volume (m3) per stage, rebuilt from the engine's outputs."""
-    D = out.internal_diameter_m
-    H = out.cylindrical_wall_height_m - inputs.free_board_m
-    vol = {
-        "foundation": out.foundation_volume_m3,
-        "staging": inputs.num_columns * math.pi * (out.staging_column_diameter_mm / 2000) ** 2
-                   * inputs.staging_height_m + out.bracing_volume_m3,
-        "container_bottom":
-            (out.bottom_dome_thickness_mm / 1000) * 2 * math.pi * out.bottom_dome_radius_m
-            * out.bottom_dome_rise_m
-            + (out.ring_beam_width_mm / 1000) * (out.ring_beam_depth_mm / 1000) * math.pi * D
-            + out.cone_volume_m3,
-        "wall": (out.cylindrical_wall_thickness_mm / 1000) * math.pi * D * H,
-        "top_dome": (out.top_dome_thickness_mm / 1000) * 2 * math.pi * out.top_dome_radius_m
-                    * out.top_dome_rise_m,
-    }
-    return vol
+    """Concrete volume (m3) per construction stage, from the engine."""
+    return dict(out.stage_volumes_m3)
+
+
+def plan_design(st, plan=None):
+    """Design for a plan (default: the current plan), respecting the built geometry."""
+    p = plan or st["plan"]
+    return _design(st["site"], p["num_columns"], p["grade"], p.get("hd_ratio", 0.4), st.get("geometry"))
 
 
 def _factor(grade):
@@ -101,9 +104,12 @@ def new_state(site=None):
     # baseline plan = compromise pick of the optimizer for the original site
     from adaptive_reoptimizer import reoptimize
     pick = reoptimize(site, {})["ideal_pick"]
+    plan = {"num_columns": pick["num_columns"], "grade": pick["grade"], "hd_ratio": pick["hd_ratio"]}
     st = {
         "site": site,
-        "plan": {"num_columns": pick["num_columns"], "grade": pick["grade"]},
+        "plan": plan,
+        "original_plan": dict(plan), "original_site": dict(site),
+        "geometry": None,       # diameter etc. as built, set when the foundation starts
         "progress": {s: 0.0 for s in STAGE_WEIGHTS},
         "stage_grade": {}, "stage_volume_m3": {},
         "built": {},            # as-built column data, set when staging starts
@@ -113,7 +119,7 @@ def new_state(site=None):
         "log": [],
     }
     log(st, "init", f"Project created. Baseline plan: {pick['num_columns']} columns, "
-                    f"M{pick['grade']} (compromise pick of the optimizer).")
+                    f"M{pick['grade']}, tank shape H/D {pick['hd_ratio']} (compromise pick of the optimizer).")
     return st
 
 
@@ -153,11 +159,19 @@ def set_progress(st, stage, pct):
     if first_start:
         n, g = st["plan"]["num_columns"], st["plan"]["grade"]
         if stage in CONCRETE_STAGES:
-            inputs, out = _design(st["site"], n, g)
+            inputs, out = plan_design(st)
+            if st.get("geometry") is None and stage in ("foundation", "staging"):
+                st["geometry"] = {"diameter_m": out.internal_diameter_m,
+                                  "cone_bottom_ratio": out.cone_bottom_ratio_used,
+                                  "bottom_rise_ratio": out.bottom_dome_rise_ratio_used}
+                log(st, "lock", f"Tank diameter {out.internal_diameter_m} m and column circle "
+                                f"{out.cone_bottom_diameter_m} m are now fixed by the footings.")
+            if stage == "foundation":
+                st["built_foundation"] = {"area_m2": out.foundation_area_m2, "type": out.foundation_type}
             st["stage_grade"][stage] = g
             st["stage_volume_m3"][stage] = round(stage_volumes(inputs, out)[stage], 3)
             if stage == "staging":
-                st["built"] = {"num_columns": n, "grade": g,
+                st["built"] = {"num_columns": n, "grade": g, "hd_ratio": st["plan"].get("hd_ratio", 0.4),
                                "column_dia_mm": out.staging_column_diameter_mm,
                                "staging_height_m": st["site"]["staging_height_m"]}
         log(st, "progress", f"Stage '{stage}' started at M{g}, {n} columns plan -- "
@@ -175,7 +189,26 @@ def set_stock(st, grade, m3):
         log(st, "stock", f"M{g} concrete available: {float(m3):.1f} m3.")
 
 
+def set_demand(st, capacity_kl):
+    """The town's demand was revised: new tank capacity in kL."""
+    cap = float(capacity_kl) * 1000
+    if st["progress"]["wall"] > 0:
+        msg = (f"REFUSED: capacity cannot change to {capacity_kl} kL -- the cylindrical wall is already being "
+               "cast. Extra demand must go to a second tank or a raised wall designed by the engineer.")
+        print(msg)
+        log(st, "refused", msg)
+        return
+    old = st["site"]["capacity_liters"] / 1000
+    st["site"]["capacity_liters"] = cap
+    how = ("the diameter is kept as built, so the wall height changes" if st.get("geometry")
+           else "nothing is built yet, so the whole tank is re-proportioned")
+    log(st, "demand", f"Demand revised: capacity {old:.0f} kL -> {float(capacity_kl):.0f} kL ({how}).")
+
+
 def set_site(st, key, value):
+    if key == "capacity_liters":                    # a capacity change is a demand revision
+        set_demand(st, float(value) / 1000)
+        return
     if key not in DEFAULT_SITE:
         print(f"Unknown site field '{key}'. Fields: {', '.join(DEFAULT_SITE)}")
         return
@@ -193,10 +226,10 @@ def set_site(st, key, value):
 
 
 # ------------------------------------------------------------------ analysis
-def _need_by_grade(st, n, grade_for_free):
+def _need_by_grade(st, n, grade_for_free, hd):
     """Concrete still to be cast, grouped by grade, for a candidate plan."""
     need, cost = {}, 0.0
-    inputs, out = _design(st["site"], n, grade_for_free)
+    inputs, out = _design(st["site"], n, grade_for_free, hd, st.get("geometry"))
     free_vol = stage_volumes(inputs, out)
     for s in CONCRETE_STAGES:
         p = st["progress"][s] / 100.0
@@ -220,21 +253,26 @@ def _stock_ok(st, need):
 
 def analyse(st):
     plan_n, plan_g = st["plan"]["num_columns"], st["plan"]["grade"]
+    plan_h = st["plan"].get("hd_ratio", 0.4)
     col_opts = [st["built"]["num_columns"]] if locked_columns(st) and st["built"] else \
                ([plan_n] if locked_columns(st) else COLUMN_OPTIONS)
+    hd_opts = [plan_h] if locked_columns(st) else HD_OPTIONS
 
     options = []
     for n in col_opts:
+      for h in hd_opts:
         for g in GRADES:
-            need, cost, out = _need_by_grade(st, n, g)
+            need, cost, out = _need_by_grade(st, n, g, h)
+            if any("NOT valid" in w for w in out.warnings):
+                continue
             short = _stock_ok(st, need)
             if short:
                 continue
             total_cost = cost
             if st["max_cost"] is not None and total_cost > st["max_cost"]:
                 continue
-            changes = (0 if g == plan_g else 1) + (0 if n == plan_n else 1)
-            options.append({"num_columns": n, "grade": g, "cost_to_complete": round(total_cost, 2),
+            changes = (0 if g == plan_g else 1) + (0 if n == plan_n else 1) + (0 if h == plan_h else 1)
+            options.append({"num_columns": n, "grade": g, "hd_ratio": h, "cost_to_complete": round(total_cost, 2),
                             "lateral_kn": out.staging_extra_axial_per_column_kn,
                             "required_column_dia_mm": out.staging_column_diameter_mm,
                             "changes": changes, "need": {str(k): round(v, 2) for k, v in need.items()}})
@@ -248,14 +286,14 @@ def analyse(st):
     options.sort(key=lambda o: (o["changes"], o["cost_to_complete"]))
 
     # what the CURRENT plan would need
-    cur_need, cur_cost, cur_out = _need_by_grade(st, plan_n, plan_g)
+    cur_need, cur_cost, cur_out = _need_by_grade(st, plan_n, plan_g, plan_h)
     cur_short = _stock_ok(st, cur_need)
 
     # as-built check on columns
     shortfall = None
     if st["built"]:
         b = st["built"]
-        _, req_out = _design(st["site"], b["num_columns"], b["grade"])
+        _, req_out = _design(st["site"], b["num_columns"], b["grade"], b.get("hd_ratio", plan_h), st.get("geometry"))
         req = req_out.staging_column_diameter_mm
         if req > b["column_dia_mm"] + 0.5:
             extra = b["num_columns"] * math.pi / 4 * ((req / 1000) ** 2 - (b["column_dia_mm"] / 1000) ** 2) \
@@ -263,8 +301,14 @@ def analyse(st):
             shortfall = {"built_mm": b["column_dia_mm"], "required_mm": req,
                          "jacket_m3": round(extra, 2),
                          "jacket_cost": round(extra * _factor(b["grade"]), 2)}
+    found_short = None
+    if st.get("built_foundation"):
+        bf = st["built_foundation"]
+        if cur_out.foundation_area_m2 > bf["area_m2"] * 1.001:
+            found_short = {"built_m2": bf["area_m2"], "required_m2": cur_out.foundation_area_m2}
     return {"options": options, "current_cost": round(cur_cost, 2), "current_short": cur_short,
-            "shortfall": shortfall, "current_need": cur_need}
+            "shortfall": shortfall, "foundation_short": found_short, "current_need": cur_need,
+            "current_out": cur_out}
 
 
 # ------------------------------------------------------------------ reporting
@@ -279,8 +323,9 @@ def show_status(st):
     site = st["site"]
     print(f"\nSite: staging {site['staging_height_m']:.0f} m | seismic factor {site['seismic_zone_factor']} | "
           f"wind {site['wind_speed_m_s']} m/s | soil {site['soil_bearing_kpa']:.0f} kPa")
-    print(f"Plan: {st['plan']['num_columns']} columns, M{st['plan']['grade']}"
-          + ("   (column count LOCKED)" if locked_columns(st) else ""))
+    print(f"Capacity {site['capacity_liters'] / 1000:.0f} kL | Plan: {st['plan']['num_columns']} columns, "
+          f"M{st['plan']['grade']}, tank shape H/D {st['plan'].get('hd_ratio', 0.4)}"
+          + ("   (columns, shape and diameter LOCKED)" if locked_columns(st) else ""))
     if st["stock_m3"]:
         print("Concrete stock: " + ", ".join(f"M{g}: {v:.0f} m3" for g, v in sorted(st["stock_m3"].items())))
     if st["max_cost"]:
@@ -300,6 +345,11 @@ def advise(st):
               f"now required {s['required_mm']:.0f} mm.")
         print(f"  Indicative fix: jacket (thicken) the columns -- about {s['jacket_m3']} m3 extra "
               f"concrete, relative cost +{s['jacket_cost']}. A structural engineer must design this.")
+    if a["foundation_short"]:
+        problems = True
+        f = a["foundation_short"]
+        print(f"! BUILT FOUNDATION TOO SMALL: built {f['built_m2']:.1f} m2, now required {f['required_m2']:.1f} m2. "
+              "The foundation must be extended (designed by a structural engineer).")
     if a["current_short"]:
         problems = True
         for g, (need, have) in a["current_short"].items():
@@ -319,7 +369,7 @@ def advise(st):
     for i, o in enumerate(opts[:4], 1):
         tag = "KEEP CURRENT PLAN" if o["changes"] == 0 else f"{o['changes']} change(s)"
         delta = o["cost_to_complete"] - a["current_cost"]
-        print(f"  {i}. {o['num_columns']} columns, M{o['grade']}  [{tag}]  "
+        print(f"  {i}. {o['num_columns']} columns, M{o['grade']}, H/D {o['hd_ratio']}  [{tag}]  "
               f"cost-to-complete {o['cost_to_complete']} ({delta:+.1f}), "
               f"lateral load {o['lateral_kn']:.0f} kN/column")
         print(f"     concrete still needed: " + ", ".join(f"M{g}: {v} m3" for g, v in o["need"].items()))
@@ -331,9 +381,10 @@ def advise(st):
     else:
         print(f"\nRECOMMENDATION: switch remaining work to M{best['grade']}"
               + (f" and {best['num_columns']} columns" if best["num_columns"] != plan_n else "")
+              + (f", tank shape H/D {best['hd_ratio']}" if best["hd_ratio"] != st["plan"].get("hd_ratio") else "")
               + " -- the smallest change that keeps the project feasible.")
     print("To adopt an option:  python construction_tracker.py accept <number>")
-    log(st, "advice", f"Recommended: {best['num_columns']} columns M{best['grade']} "
+    log(st, "advice", f"Recommended: {best['num_columns']} columns M{best['grade']} H/D {best['hd_ratio']} "
                       f"({best['changes']} change(s)); {len(opts)} option(s) found."
                       + (" Column shortfall flagged." if a["shortfall"] else ""))
 
@@ -345,10 +396,10 @@ def accept(st, number):
         print("No such option. Run 'advise' first.")
         return
     o = opts[i]
-    st["plan"] = {"num_columns": o["num_columns"], "grade": o["grade"]}
+    st["plan"] = {"num_columns": o["num_columns"], "grade": o["grade"], "hd_ratio": o["hd_ratio"]}
     log(st, "decision", f"Engineer accepted option {number}: plan is now "
-                        f"{o['num_columns']} columns, M{o['grade']} for all work not yet started.")
-    print(f"Plan updated: {o['num_columns']} columns, M{o['grade']} for remaining stages.")
+                        f"{o['num_columns']} columns, M{o['grade']}, H/D {o['hd_ratio']} for all work not yet started.")
+    print(f"Plan updated: {o['num_columns']} columns, M{o['grade']}, H/D {o['hd_ratio']} for remaining stages.")
 
 
 def show_log(st):
@@ -376,6 +427,10 @@ def demo():
     set_site(st, "seismic_zone_factor", 0.36)
     advise(st)
 
+    print("\n>>> Municipality revises the demand: the town now needs 600 kL")
+    set_demand(st, 600)
+    advise(st)
+
     print("\n>>> Designer tries to raise staging height after columns started")
     set_site(st, "staging_height_m", 20)
 
@@ -389,7 +444,8 @@ def main():
     if not args:
         print(__doc__)
         print("Commands: init | status | progress <stage> <pct> | stock <grade> <m3|none> | "
-              "site <field> <value> | cap <cost|none> | advise | accept <n> | log | demo")
+              "site <field> <value> | demand <capacity_kl> | bars <wall|cone|ring|column> <dias e.g. 12,16> | "
+              "cap <cost|none> | advise | accept <n> | log | demo")
         return
     cmd = args[0]
     if cmd == "demo":
@@ -409,6 +465,19 @@ def main():
         set_stock(st, args[1], None if args[2].lower() == "none" else args[2]); show_status(st)
     elif cmd == "site":
         set_site(st, args[1], args[2]); show_status(st)
+    elif cmd == "bars":
+        import bar_substitution as bs
+        _, out = plan_design(st)
+        kind = args[1]
+        dias = [int(x) for x in args[2].split(",")]
+        area, extra = bs.from_design(out, kind)
+        need, rows = bs.options(kind, area, dias, **extra)
+        print(f"{bs.MEMBER_KINDS[kind]}: needs {need} mm2. Bars in store: {dias}")
+        for r in rows:
+            print(f"  {'OK' if r['ok'] else 'NO'}  {r['text']:<28} gives {r['provided_mm2']} mm2 ({r['excess_pct']:+.0f} %) {r['why']}")
+        log(st, "bars", f"Bar substitution checked for {kind} with {dias} mm bars.")
+    elif cmd == "demand":
+        set_demand(st, args[1]); show_status(st)
     elif cmd == "cap":
         st["max_cost"] = None if args[1].lower() == "none" else float(args[1])
         log(st, "cap", f"Cost cap set to {st['max_cost']}."); show_status(st)

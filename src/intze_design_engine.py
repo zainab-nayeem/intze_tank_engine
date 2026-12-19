@@ -58,8 +58,16 @@ def solve_diameter(capacity_m3, hd, cone_angle_deg, d0_ratio, bottom_rise_ratio)
 
 def _proportioned_container(inputs, grade, ratio, free_board, rise_ratio):
     cap = inputs.capacity_liters / 1000.0
-    D = solve_diameter(cap, inputs.hd_ratio, inputs.cone_angle_deg, ratio, rise_ratio)
-    H = inputs.hd_ratio * D
+    if inputs.fixed_diameter_m:
+        # Diameter already fixed on site (foundation and columns built): the capacity is met
+        # by the wall height alone. Volume with H = 0 is the cone minus the dome cap.
+        D = inputs.fixed_diameter_m
+        H = (cap - water_volume(D, 0.0, inputs.cone_angle_deg, ratio, rise_ratio)) / (math.pi * D * D / 4)
+        if H < 1.0:
+            raise ValueError(f"A {D:.2f} m tank is too wide for {cap:.0f} m3 (wall height {H:.2f} m).")
+    else:
+        D = solve_diameter(cap, inputs.hd_ratio, inputs.cone_angle_deg, ratio, rise_ratio)
+        H = inputs.hd_ratio * D
     wall = design_cylindrical_wall(D, H, grade)
     cont = design_container(D, H, wall["thickness_mm"], inputs.cone_angle_deg, ratio * D,
                             rise_ratio * ratio * D, inputs.top_dome_rise_ratio * D,
@@ -106,6 +114,7 @@ def _design(inputs, grade, soil, free_board):
     d0 = ratio * D
 
     out.internal_diameter_m = round(D, 3)
+    out.hd_ratio_used = round(H / D, 3)
     out.cylindrical_wall_height_m = round(H + free_board, 3)
     out.actual_water_volume_m3 = round(cont["water_total"], 2)
     out.cone_bottom_diameter_m = round(d0, 3)
@@ -123,14 +132,18 @@ def _design(inputs, grade, soil, free_board):
     out.bottom_dome_thickness_mm = cont["bottom_dome"]["t"]
     out.ring_beam_width_mm, out.ring_beam_depth_mm = cont["mid_ring"]
     out.ring_beam_hoop_tension_kn = round(cont["T_mid"], 1)
+    out.ring_beam_steel_mm2 = round(cont["As_mid"], 1)
+    out.cone_hoop_steel_mm2_per_m = round(max(cont["As_cone"], codes.min_steel_fraction(cont["cone_t"]) * cont["cone_t"] * 1000 / 2), 1)
     out.bottom_ring_girder_mm = cont["bottom_girder"]
     out.intze_cone_push_kn_per_m = round(cont["H_cone_in"], 1)
     out.intze_dome_push_kn_per_m = round(cont["H_dome_out"], 1)
     out.intze_net_push_kn_per_m = round(cont["net_out"], 1)
 
     out.assumptions.append(
-        f"Proportions: capacity {inputs.capacity_liters / 1000:.0f} m3, H/D = {inputs.hd_ratio}. Water held = cylinder + "
-        f"cone - bottom dome (the bottom dome rises into the tank). Diameter D = {D:.2f} m found by bisection so the "
+        f"Proportions: capacity {inputs.capacity_liters / 1000:.0f} m3, H/D = {H / D:.3f}"
+        f"{' (diameter fixed on site)' if inputs.fixed_diameter_m else ''}. Water held = cylinder + "
+        f"cone - bottom dome (the bottom dome rises into the tank). Diameter D = {D:.2f} m "
+        f"{'(as built); wall height chosen' if inputs.fixed_diameter_m else 'found by bisection'} so the "
         f"tank holds exactly the capacity; wall height H = {H:.2f} m + {free_board} m free board.")
     out.assumptions.append(
         f"Bottom ring diameter D0 = {ratio:.2f} D = {d0:.2f} m and bottom dome rise = {rise_ratio} D0, chosen from "
@@ -209,6 +222,14 @@ def _design(inputs, grade, soil, free_board):
     out.foundation_volume_m3 = round(f["volume_m3"], 2)
     out.columns_volume_m3 = round(col_vol, 2)
     out.concrete_volume_m3 = round(tank_body + c["cone"] + col_vol + st["brace_volume"] + f["volume_m3"], 2)
+    # by construction stage (used by the construction tracker)
+    out.stage_volumes_m3 = {
+        "foundation": round(f["volume_m3"], 3),
+        "staging": round(col_vol + st["brace_volume"], 3),
+        "container_bottom": round(c["bottom_girder"] + c["bottom_dome"] + c["cone"] + c["mid_ring"], 3),
+        "wall": round(c["wall"], 3),
+        "top_dome": round(c["top_dome"] + c["top_ring"], 3),
+    }
 
     rho = 7850.0
     wall_h = H + free_board

@@ -15,7 +15,8 @@ Credits, libraries and originality statement: see [THIRD_PARTY.md](THIRD_PARTY.m
 | ML surrogate | `src/generate_dataset.py`, `src/train_surrogate.py` | Fast predictions trained on 20,000 designs made by the engine itself (synthetic data) |
 | Optimiser | `src/optimizer.py` | NSGA-II over columns, grade **and tank shape (H/D)**; candidates are re-computed on the real engine; also one design idea per tank shape |
 | Adaptive re-optimiser | `src/adaptive_reoptimizer.py` | Re-plans when stock, budget or site limits change |
-| Construction tracker | `src/construction_tracker.py` | Stage locks, stock, minimal-change options, as-built check |
+| Construction tracker | `src/construction_tracker.py` | Stage locks (columns, tank shape and diameter fixed by the footings), stock, minimal-change options, demand revision (new wall height on the built diameter), as-built check of columns and foundation |
+| Bar substitution | `src/bar_substitution.py` | Which bars in store can replace the drawn ones: equal area, IS 456 spacing and count rules, Fe415/Fe500 (IS 1786) |
 | Site from a place | `src/india_locations.py` | Seismic zone and basic wind speed from the IS 1893 and IS 875 town lists (76 towns), by town name or by latitude/longitude |
 | Water supply hydraulics | `src/hydraulics.py` | Staging height from ground levels (CPHEEO residual head + Hazen-Williams friction), pipe sizes, pumping-main network from the source (minimum spanning tree) |
 | Regional planner | `src/regional_planner.py` | Demand forecast, storage, best grouping of zones into tanks, staging from ground levels, soil type, supply network |
@@ -40,7 +41,7 @@ Open http://127.0.0.1:5000 . Demo accounts (change before any real use):
 | client | Client@123 | Client | view only |
 
 ## Pages
-- **Overview / Site desk / Advice**: project state, stage progress, stock, and the tracker's advice when something changes.
+- **Overview / Site desk / Advice**: project state, stage progress, stock, bar substitution, and the tracker's advice when something changes, with the original plan and today's plan side by side in 3D.
 - **Design**: pick a town (or latitude/longitude), soil type and ground levels to fill the site values, then get the Pareto options (cost against load on columns) and one idea per tank shape, each with a **Details and 3D** page.
 - **Design details**: full engine output, warnings, assumptions, a 3D model and a print / save-as-PDF button.
 - **Regional**: paste a zone list (CSV) with the water source, get the cheapest grouping of zones into tanks, each tank's staging height from the ground levels, the pumping-main network, a map and a sensitivity table.

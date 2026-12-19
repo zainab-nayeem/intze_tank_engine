@@ -214,5 +214,6 @@ def design_container(D, H, wall_t_mm, cone_angle_deg, d0, bottom_rise, top_rise,
         "live_load": codes.ROOF_LIVE_LOAD_KN_M2 * area1, "concrete_m3": concrete,
         "steel_kg": {"top_ring": As_top * 1e-6 * math.pi * D * 7850, "mid_ring": As_mid * 1e-6 * math.pi * D * 7850,
                      "cone": As_c * 1e-6 * slant * math.pi * (R + a0) * 7850},
+        "As_mid": As_mid, "As_cone": As_c,
         "notes": notes,
     }

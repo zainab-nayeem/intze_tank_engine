@@ -54,6 +54,7 @@ class DesignInputs:
     basic_wind_speed_m_s: float = 44.0   # IS 875 basic wind speed, site-dependent
     seismic_zone_factor: float = 0.16    # IS 1893 zone factor (Zone III default)
     hd_ratio: float = 0.6                # cylindrical wall height / diameter (a design choice)
+    fixed_diameter_m: float = None      # set once the foundation is built: capacity then changes the wall height only
     cone_bottom_ratio: float = None      # bottom ring diameter / D; None = chosen for Intze balance
     seismic_soil_type: str = None        # 'rock', 'medium' or 'soft' for the IS 1893 spectrum
 
@@ -109,6 +110,10 @@ class DesignOutputs:
     sloshing_height_m: float = None
     foundation_depth_mm: float = None
     free_board_m: float = None
+    hd_ratio_used: float = None
+    ring_beam_steel_mm2: float = None
+    cone_hoop_steel_mm2_per_m: float = None
+    stage_volumes_m3: dict = None
     bottom_dome_rise_ratio_used: float = None
     foundation_area_m2: float = None
     roof_live_load_kn: float = None

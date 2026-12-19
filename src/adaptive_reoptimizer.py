@@ -45,16 +45,16 @@ BASE_SITE = {
 #   hard limits:         max_cost, max_extra_axial_kn
 TIMELINE = [
     dict(month=0, label="Baseline design (original site data)", changes={}),
-    dict(month=1, label="Foundation team has already cast 10 column footings",
-         changes={"column_options": [10]}),
+    dict(month=1, label="Foundation team has already cast the footings (column count and tank shape now fixed)",
+         changes={"lock_built": True}),
     dict(month=2, label="Cement supplier can no longer deliver M35 / M40",
          changes={"grade_options": [20, 25, 30]}),
     dict(month=3, label="Revised hydraulic design raises staging from 16 m to 20 m",
          changes={"staging_height_m": 20.0}),
     dict(month=4, label="Site re-classified to Seismic Zone V (zone factor 0.36)",
          changes={"seismic_zone_factor": 0.36}),
-    dict(month=5, label="Client imposes a relative-cost cap of 835",
-         changes={"max_cost": 835.0}),
+    dict(month=5, label="Client imposes a relative-cost cap of 550",
+         changes={"max_cost": 550.0}),
 ]
 
 
@@ -64,6 +64,7 @@ def _real(candidate, site):
         num_columns=candidate["num_columns"], soil_bearing_capacity_kpa=site["soil_bearing_kpa"],
         concrete_grade_mpa=float(candidate["concrete_grade_mpa"]),
         basic_wind_speed_m_s=site["wind_speed_m_s"], seismic_zone_factor=site["seismic_zone_factor"],
+        hd_ratio=candidate.get("hd_ratio", 0.4),
     )
     out = design_intze_tank(inputs)
     cost = total_relative_cost(out.concrete_volume_m3, candidate["concrete_grade_mpa"],
@@ -71,19 +72,25 @@ def _real(candidate, site):
     return {
         "num_columns": candidate["num_columns"],
         "grade": candidate["concrete_grade_mpa"],
+        "hd_ratio": candidate.get("hd_ratio", 0.4),
         "cost": round(cost, 2),
         "axial_kn": out.staging_extra_axial_per_column_kn,
         "column_dia_mm": out.staging_column_diameter_mm,
         "foundation": out.foundation_type,
         "lateral_case": out.governing_lateral_case,
         "num_warnings": len(out.warnings),
-        "slenderness_warning": any("Slenderness" in w for w in out.warnings),
+        "slenderness_warning": any("NOT valid" in w for w in out.warnings),
     }
 
 
-def _verified_front(site, column_options=None, grade_options=None):
-    cands = run_optimization(site, column_options=column_options, grade_options=grade_options)
-    return [_real(c, site) for c in cands]
+def _verified_front(site, column_options=None, grade_options=None, hd_options=None):
+    cands = run_optimization(site, column_options=column_options, grade_options=grade_options,
+                             hd_options=hd_options)
+    real = [_real(c, site) for c in cands]
+    real = [d for d in real if not d["slenderness_warning"]]
+    return [a for a in real if not any(                  # keep only the real-engine Pareto set
+        b["cost"] <= a["cost"] and b["axial_kn"] <= a["axial_kn"] and (b["cost"] < a["cost"] or b["axial_kn"] < a["axial_kn"])
+        for b in real if b is not a)]
 
 
 def _pick(front, reference_front):
@@ -106,7 +113,8 @@ def reoptimize(site, restrictions):
     """One adaptive step. Returns dict with the full verified fronts and the pick."""
     unrestricted = _verified_front(site)
     restricted = _verified_front(
-        site, restrictions.get("column_options"), restrictions.get("grade_options"))
+        site, restrictions.get("column_options"), restrictions.get("grade_options"),
+        restrictions.get("hd_options"))
 
     feasible = [d for d in restricted
                 if d["cost"] <= restrictions.get("max_cost", float("inf"))
@@ -130,6 +138,10 @@ def run_timeline(events=TIMELINE, base_site=BASE_SITE):
 
     for ev in events:
         for key, value in ev["changes"].items():
+            if key == "lock_built":                 # footings fix the column count and the column circle
+                restrictions["column_options"] = [previous_pick["num_columns"]]
+                restrictions["hd_options"] = [previous_pick["hd_ratio"]]
+                continue
             if key in site or key in BASE_SITE:
                 site[key] = value
             else:
@@ -142,6 +154,8 @@ def run_timeline(events=TIMELINE, base_site=BASE_SITE):
         active = []
         if "column_options" in restrictions:
             active.append(f"columns limited to {restrictions['column_options']}")
+        if "hd_options" in restrictions:
+            active.append(f"tank shape H/D {restrictions['hd_options'][0]}")
         if "grade_options" in restrictions:
             active.append("grades limited to " + ", ".join(f"M{g}" for g in restrictions["grade_options"]))
         if "max_cost" in restrictions:
@@ -163,7 +177,7 @@ def run_timeline(events=TIMELINE, base_site=BASE_SITE):
                   f"the cap is {restrictions.get('max_cost')}. "
                   "A restriction must be relaxed. Options tested:")
             found_any = False
-            for name, label in (("column_options", "unlock the column count"),
+            for name, label in (("column_options", "unlock the column count"), ("hd_options", "unlock the tank shape"),
                                 ("grade_options", "allow all concrete grades"),
                                 ("max_cost", "remove the cost cap")):
                 if name not in restrictions:
@@ -189,9 +203,9 @@ def run_timeline(events=TIMELINE, base_site=BASE_SITE):
             log.append(row)
             continue
 
-        print(f"Unrestricted best here : {ideal['num_columns']} columns, M{ideal['grade']}  "
+        print(f"Unrestricted best here : {ideal['num_columns']} columns, M{ideal['grade']}, H/D {ideal['hd_ratio']}  "
               f"(cost {ideal['cost']}, lateral load {ideal['axial_kn']:.0f} kN/column)")
-        print(f"Best under restrictions: {pick['num_columns']} columns, M{pick['grade']}  "
+        print(f"Best under restrictions: {pick['num_columns']} columns, M{pick['grade']}, H/D {pick['hd_ratio']}  "
               f"(cost {pick['cost']}, lateral load {pick['axial_kn']:.0f} kN/column, "
               f"column dia {pick['column_dia_mm']:.0f} mm, {pick['foundation']})")
 
@@ -210,6 +224,8 @@ def run_timeline(events=TIMELINE, base_site=BASE_SITE):
             changes = []
             if pick["num_columns"] != previous_pick["num_columns"]:
                 changes.append(f"columns {previous_pick['num_columns']} -> {pick['num_columns']}")
+            if pick["hd_ratio"] != previous_pick["hd_ratio"]:
+                changes.append(f"tank shape H/D {previous_pick['hd_ratio']} -> {pick['hd_ratio']}")
             if pick["grade"] != previous_pick["grade"]:
                 changes.append(f"grade M{previous_pick['grade']} -> M{pick['grade']}")
             if pick["foundation"] != previous_pick["foundation"]:
@@ -224,9 +240,9 @@ def run_timeline(events=TIMELINE, base_site=BASE_SITE):
             print("WARNING: engine reports a slenderness limit violation for this design -- "
                   "needs more bracing tiers or a larger column; not a valid final design as is.")
 
-        row.update({"pick": f"{pick['num_columns']} columns M{pick['grade']}",
+        row.update({"pick": f"{pick['num_columns']} columns M{pick['grade']} H/D {pick['hd_ratio']}",
                     "pick_cost": pick["cost"], "pick_lateral_kn": pick["axial_kn"],
-                    "unrestricted_best": f"{ideal['num_columns']} columns M{ideal['grade']}",
+                    "unrestricted_best": f"{ideal['num_columns']} columns M{ideal['grade']} H/D {ideal['hd_ratio']}",
                     "unrestricted_cost": ideal["cost"], "unrestricted_lateral_kn": ideal["axial_kn"],
                     "price_cost_pct": round(price_cost, 2), "price_lateral_pct": round(price_axial, 2)})
         log.append(row)

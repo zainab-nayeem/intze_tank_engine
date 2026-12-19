@@ -5,9 +5,12 @@
   <h2>Advice</h2>
   <p class="sub">Checked against today's site data, stock and locks. Options are listed smallest change first; options that cost more and are less safe than another are left out. Cost to complete counts concrete only (steel is not yet included here).</p>
 
-  {% set problems = a.shortfall or a.current_short %}
+  {% set problems = a.shortfall or a.current_short or a.foundation_short %}
   {% if a.shortfall %}
   <div class="alert"><b>Built columns are under-sized.</b> They were cast at {{ '%.0f'|format(a.shortfall.built_mm) }} mm; today's site data needs {{ '%.0f'|format(a.shortfall.required_mm) }} mm. Jacketing is roughly {{ a.shortfall.jacket_m3 }} m³ of extra concrete (relative cost +{{ a.shortfall.jacket_cost }}). A structural engineer has to design the fix.</div>
+  {% endif %}
+  {% if a.foundation_short %}
+  <div class="alert"><b>Built foundation is too small.</b> It was cast for {{ '%.1f'|format(a.foundation_short.built_m2) }} m²; today's loads need {{ '%.1f'|format(a.foundation_short.required_m2) }} m². It must be extended, designed by a structural engineer.</div>
   {% endif %}
   {% for g, pair in a.current_short.items() %}
   <div class="alert"><b>Not enough M{{ g }} in store.</b> The current plan needs {{ '%.1f'|format(pair[0]) }} m³ and {{ '%.1f'|format(pair[1]) }} m³ is available.</div>
@@ -22,7 +25,7 @@
   {% for o in a.options[:4] %}
   <div class="card opt">
     <div>
-      <h3>{{ o.num_columns }} columns, M{{ o.grade }}
+      <h3>{{ o.num_columns }} columns, M{{ o.grade }}, H/D {{ o.hd_ratio }}
         <em>{% if o.changes == 0 %}keep current plan{% else %}{{ o.changes }} change{{ 's' if o.changes > 1 }}{% endif %}</em></h3>
       <p>Cost to complete {{ o.cost_to_complete }} ({{ '%+.1f'|format(o.cost_to_complete - a.current_cost) }} against today's plan) · lateral load {{ '%.0f'|format(o.lateral_kn) }} kN per column</p>
       <p>Concrete still needed: {% for g, v in o.need.items() %}M{{ g }} {{ v }} m³{% if not loop.last %}, {% endif %}{% endfor %}</p>
@@ -42,4 +45,32 @@
   {% endfor %}
   {% endif %}
 </section>
+
+<section>
+  <h2>Before and after</h2>
+  <p class="sub">Left: the plan the project started with, on the original site data. Right: today's plan on today's site data{% if st.geometry %}, with the diameter fixed as built{% endif %}.</p>
+  <div class="grid g2">
+    {% for key, title in (('before', 'Original plan'), ('after', 'Plan today')) %}{% set c = compare[key] %}
+    <div class="card">
+      <h3>{{ title }}: {{ c.plan.num_columns }} columns, M{{ c.plan.grade }}</h3>
+      <canvas id="view_{{ key }}" class="plot3d" style="height:380px" role="img" aria-label="3D model, {{ title }}"></canvas>
+      <table class="kv">
+        <tr><td>Capacity</td><td>{{ '%.0f'|format(c.site.capacity_liters / 1000) }} kL</td></tr>
+        <tr><td>Tank</td><td>{{ '%.2f'|format(c.out.internal_diameter_m) }} m wide × {{ '%.2f'|format(c.out.cylindrical_wall_height_m) }} m tall</td></tr>
+        <tr><td>Seismic factor / staging</td><td>{{ c.site.seismic_zone_factor }} / {{ c.site.staging_height_m }} m</td></tr>
+        <tr><td>Column diameter</td><td>{{ '%.0f'|format(c.out.staging_column_diameter_mm) }} mm</td></tr>
+        <tr><td>Foundation</td><td>{{ c.out.foundation_type }}, {{ '%.1f'|format(c.out.foundation_area_m2) }} m²</td></tr>
+        <tr><td>Concrete / steel</td><td>{{ '%.0f'|format(c.out.concrete_volume_m3) }} m³ / {{ '%.1f'|format(c.out.estimated_steel_kg / 1000) }} t</td></tr>
+      </table>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+<script src="{{ url_for('static', filename='tank3d.js') }}"></script>
+<script>
+  window.addEventListener('load', function () {
+    TankViewer(document.getElementById('view_before'), {{ compare.before.scene|safe }});
+    TankViewer(document.getElementById('view_after'), {{ compare.after.scene|safe }});
+  });
+</script>
 {% endblock %}

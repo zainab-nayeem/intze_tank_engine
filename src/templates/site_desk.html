@@ -40,6 +40,29 @@
 </section>
 
 <section>
+  <h2>Bar substitution</h2>
+  <p class="sub">The bar size on the drawing is not in store? Tick the sizes you have. The steel area must not go down, and the bars must still meet the spacing and count rules of IS 456. The designer signs off the change.</p>
+  <form class="card" method="get" action="{{ url_for('site_desk') }}">
+    <div class="row">
+      <div class="field"><label for="member">Member</label>
+        <select id="member" name="member">{% for k, lab in (('wall', 'Cylindrical wall (hoop bars)'), ('cone', 'Conical slab (hoop bars)'), ('ring', 'Middle ring beam'), ('column', 'Staging column')) %}<option value="{{ k }}" {% if member == k %}selected{% endif %}>{{ lab }}</option>{% endfor %}</select></div>
+      <div class="field"><label>Bar sizes in store (mm)</label>
+        <div style="display:flex;flex-wrap:wrap;gap:14px">{% for d in bar_sizes %}<label style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="dia" value="{{ d }}" {% if d in dias %}checked{% endif %}> {{ d }}</label>{% endfor %}</div></div>
+    </div>
+    <button class="btn" type="submit">Check</button>
+  </form>
+  {% if bars %}
+  <div class="card" style="margin-top:14px">
+    <h3 style="margin-bottom:10px">{{ bars.label }}: {{ bars.need }} mm² needed</h3>
+    <table class="kv">
+      {% for r in bars.rows %}<tr><td>{% if r.ok %}✓{% else %}✗{% endif %} {{ r.text }}</td><td>{{ r.provided_mm2 }} mm² ({{ '%+.0f'|format(r.excess_pct) }} %){% if r.why %} · {{ r.why }}{% endif %}</td></tr>{% endfor %}
+    </table>
+    <p class="note" style="margin-top:8px">Best first: the least extra steel. Changing Fe415 to Fe500 does not reduce the steel in members that hold water (IS 3370 keeps 130 N/mm² for both) or in column bars.</p>
+  </div>
+  {% endif %}
+</section>
+
+<section>
   <h2>Site data and limits</h2>
   {% if 'site_data' in can %}
   <p class="sub">Changing these re-runs the design checks. Staging height cannot change once columns are being cast.</p>

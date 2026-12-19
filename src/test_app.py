@@ -99,6 +99,32 @@ for p in pages:
 check("no outside links in pages (" + str(len(outside)) + " found)", not outside)
 check("no 'github' text in pages", all(b"github" not in p.lower() for p in pages))
 
+# --- a project over time (uses a temporary project file, the real one is not touched)
+import os, tempfile
+import construction_tracker as CT
+_saved_state_file = CT.STATE_FILE
+CT.STATE_FILE = os.path.join(tempfile.mkdtemp(), "project_state.json")
+m = client("manager", "Manager@123")
+m.post("/project/start", data={"csrf": "t"})
+check("project starts with a tank shape in the plan", "hd_ratio" in CT.load_state()["plan"])
+m.post("/progress", data={"csrf": "t", "stage": "foundation", "percent": "100"})
+check("foundation start fixes the tank diameter", CT.load_state().get("geometry") is not None)
+h = m.get("/advice").data.decode()
+check("advice shows before and after 3D", "Before and after" in h and "view_after" in h)
+m.post("/site-data", data={"csrf": "t", "capacity_liters": "650000"})
+st = CT.load_state()
+check("capacity change is logged as a demand revision", st["log"][-1]["type"] == "demand")
+h = m.get("/advice").data.decode()
+check("advice after demand revision checks the built foundation", "Built foundation is too small" in h)
+h = m.get("/site-desk?member=wall&dia=12&dia=16").data.decode()
+check("bar substitution lists options for the wall", "mm² needed" in h and "each face" in h)
+h = m.get("/site-desk?member=column&dia=10").data.decode()
+check("bar substitution refuses 10 mm column bars", "at least 12 mm" in h)
+m.post("/progress", data={"csrf": "t", "stage": "wall", "percent": "10"})
+m.post("/site-data", data={"csrf": "t", "capacity_liters": "700000"})
+check("demand change refused once the wall has started", CT.load_state()["log"][-1]["type"] == "refused")
+CT.STATE_FILE = _saved_state_file
+
 # --- the 3D viewer is the project's own small script, not a third-party library
 js = client("client", "Client@123").get("/static/tank3d.js").data
 check("3D viewer script is served", js.startswith(b"/*") and b"TankViewer" in js)
