@@ -3,10 +3,10 @@
 {% block content %}
 <section>
   <h2>Regional planner</h2>
-  <p class="sub">Give the villages or zones of an area. The planner forecasts demand, sizes storage at one third of daily demand, tries every way of grouping the zones into tanks, designs each tank with the real engine, and shows the cheapest arrangement. The zones below are demonstration data, not a real district.</p>
+  <p class="sub">Give the villages or zones of an area and the water source. The planner forecasts demand, sizes storage at one third of daily demand, tries every way of grouping the zones into tanks, works out the staging height each tank needs from the ground levels, designs each tank with the real engine, and joins the tanks to the source with the shortest pipe network. Wind speed and seismic zone left blank are taken from the IS code town lists; a soil type left without a bearing value gets a typical value. The zones below are demonstration data, not a real district.</p>
   <form class="card" method="post" action="{{ url_for('regional') }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <div class="field"><label for="zones">Zones (CSV, at most 8). Columns: name, lat, lon, population (or area_km2 + density_per_km2), lpcd, growth_rate_pct, optional soil_bearing_kpa, wind_speed_m_s, seismic_zone_factor, polygon</label>
+    <div class="field"><label for="zones">Zones (CSV, at most 8). Columns: name, kind (source or blank), lat, lon, population (or area_km2 + density_per_km2, or polygon), ground_m (ground level), soil_type or soil_bearing_kpa, storeys (1-3), lpcd, growth_rate_pct; optional wind_speed_m_s, seismic_zone_factor. Soil types: {{ soil_types|join(', ') }}.</label>
       <textarea id="zones" name="zones" rows="9" spellcheck="false">{{ text }}</textarea></div>
     <button class="btn primary" type="submit">Plan the tanks</button>
   </form>
@@ -21,20 +21,35 @@
   <div class="card opt" style="margin-top:14px">
     <div>
       <h3>Tank {{ t.no }}: {{ t.cap }} kL <em>serves {{ t.serves }}</em></h3>
-      <p>Needs {{ '%.0f'|format(t.need) }} kL · staging {{ t.staging }} m · farthest zone {{ '%.2f'|format(t.far) }} km</p>
-      <p>{{ t.d.n }} columns, M{{ t.d.grade }}, column dia {{ '%.0f'|format(t.d.col_dia) }} mm, tank dia {{ '%.1f'|format(t.d.diameter) }} m, {{ t.d.foundation|replace('_', ' ') }}, extra load {{ '%.0f'|format(t.d.axial) }} kN per column ({{ t.d.case }} governs), concrete {{ '%.0f'|format(t.d.volume) }} m³{% if t.d.slender_warn %} · <b>slenderness limit exceeded: add bracing tiers</b>{% endif %}</p>
+      <p>Needs {{ '%.0f'|format(t.need) }} kL · ground level {{ '%.1f'|format(t.ground) }} m · staging {{ t.staging }} m (needed {{ '%.1f'|format(t.staging_need) }} m to reach {{ t.governs }} with its residual head) · farthest zone {{ '%.2f'|format(t.far) }} km</p>
+      <p class="note">{% for h in t.hyd %}To {{ h.zone }}: {{ h.length_m }} m of {{ h.dia_mm }} mm pipe at {{ h.peak_lps }} L/s peak, friction {{ h.friction_m }} m + rise {{ h.rise_m }} m + residual {{ '%.0f'|format(h.residual_m) }} m = {{ h.need_m }} m{% if not loop.last %} · {% endif %}{% endfor %}</p>
+      <p>{{ t.d.n }} columns, M{{ t.d.grade }}, column dia {{ '%.0f'|format(t.d.col_dia) }} mm, tank dia {{ '%.1f'|format(t.d.diameter) }} m, {{ t.d.foundation|replace('_', ' ') }}, extra load {{ '%.0f'|format(t.d.axial) }} kN per column ({{ t.d.case }} governs), concrete {{ '%.0f'|format(t.d.volume) }} m³{% if t.d.slender_warn %} · <b>no column size passed all checks</b>{% endif %}</p>
     </div>
   </div>
   {% endfor %}
 </section>
 
+{% if result.net %}
+<section>
+  <div class="card">
+    <h3 style="margin-bottom:14px">Pumping mains from {{ result.net.source.name }} (shortest network: minimum spanning tree)</h3>
+    <table class="kv">
+      <tr><td><b>from → to</b></td><td><b>length</b></td><td><b>pipe</b></td><td><b>flow</b></td><td><b>velocity</b></td><td><b>friction</b></td></tr>
+      {% for p in result.net.pipes %}<tr><td>{{ p['from'] }} → {{ p['to'] }}</td><td>{{ p.length_m }} m</td><td>{{ p.dia_mm }} mm</td><td>{{ p.flow_lps }} L/s</td><td>{{ p.velocity }} m/s</td><td>{{ p.friction_m }} m</td></tr>{% endfor %}
+    </table>
+    <p class="note" style="margin-top:10px">Total pipe {{ '%.2f'|format(result.net.total_length_m / 1000) }} km · pump head needed {{ result.net.pump_head_m }} m · tanks filled in {{ '%.0f'|format(result.net.hours) }} hours a day · Hazen-Williams C = 130, route length = 1.2 × straight line.</p>
+  </div>
+</section>
+{% endif %}
+
 <section class="grid g2">
   <div class="card">
     <h3 style="margin-bottom:14px">Zones and demand</h3>
     <table class="kv">
-      <tr><td><b>zone</b></td><td><b>design pop.</b></td><td><b>kL/day</b></td><td><b>storage kL</b></td></tr>
-      {% for z in result.zones %}<tr><td>{{ z.name }}</td><td>{{ '{:,.0f}'.format(z.design_pop) }}</td><td>{{ '{:,.0f}'.format(z.demand_kl_day) }}</td><td>{{ '{:,.0f}'.format(z.storage_kl) }}</td></tr>{% endfor %}
+      <tr><td><b>zone</b></td><td><b>design pop.</b></td><td><b>kL/day</b></td><td><b>storage kL</b></td><td><b>site</b></td></tr>
+      {% for z in result.zones %}<tr><td>{{ z.name }}</td><td>{{ '{:,.0f}'.format(z.design_pop) }}</td><td>{{ '{:,.0f}'.format(z.demand_kl_day) }}</td><td>{{ '{:,.0f}'.format(z.storage_kl) }}</td><td>wind {{ '%.0f'|format(z.wind) }} m/s · Z {{ z.seismic }} · soil {{ '%.0f'|format(z.soil) }} kPa</td></tr>{% endfor %}
     </table>
+    {% for z in result.zones %}{% for n in z.notes %}<p class="note">{{ z.name }}: {{ n }}</p>{% endfor %}{% endfor %}
   </div>
   <div class="card">
     <h3 style="margin-bottom:14px">Best for each number of tanks</h3>

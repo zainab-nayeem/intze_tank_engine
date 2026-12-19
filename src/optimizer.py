@@ -147,7 +147,7 @@ def design_for(site, n, grade, hd):
         capacity_liters=site["capacity_liters"], staging_height_m=site["staging_height_m"], num_columns=n,
         soil_bearing_capacity_kpa=site["soil_bearing_kpa"], concrete_grade_mpa=float(grade),
         basic_wind_speed_m_s=site["wind_speed_m_s"], seismic_zone_factor=site["seismic_zone_factor"],
-        hd_ratio=hd))
+        hd_ratio=hd, seismic_soil_type=site.get("seismic_soil_type")))
 
 
 def verify_against_real_engine(candidate, site):

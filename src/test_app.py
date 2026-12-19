@@ -64,9 +64,21 @@ d = r.data.decode()
 check("design page lists options with tank shape", r.status_code == 200 and "H/D" in d and "Options" in d)
 check("design page shows one idea per tank shape", "One idea per tank shape" in d)
 
+# --- site values from a place, soil type and ground levels
+h = m.get("/design?town=Gangtok&soil_type=soft+clay&storeys=2&ground_tank=120&ground_zone=126&dist_km=1.5&capacity_kl=500").data.decode()
+check("town fills seismic zone IV and wind 47", 'value="0.24"' in h and 'value="47.0"' in h)
+check("soil type fills typical bearing and warns", 'value="75"' in h and "confirm with a soil investigation" in h)
+check("ground levels give a staging height", "Staging height" in h and "Hazen-Williams" in h)
+h = m.get("/design?lat=27.19&lon=88.50").data.decode()
+check("lat/lon uses nearby listed towns", "Gangtok" in h and "Darjeeling" in h)
+check("point outside India is refused", "outside India" in m.get("/design?lat=51.5&lon=0.1").data.decode())
+check("detail accepts soil type for the spectrum", c.get(DETAIL + "&seismic_soil_type=soft").status_code == 200)
+
 # --- regional planner
 r = c.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV})
 check("regional plans demo zones", b"Cheapest arrangement" in r.data)
+check("regional shows the pumping network", b"Pumping mains from" in r.data and b"pump head" in r.data)
+check("regional works out staging from ground levels", b"residual head" in r.data)
 r = c.post("/regional", data={"csrf": "t", "zones": "name,lat\nX,abc"})
 check("regional survives bad CSV", r.status_code == 200 and b"Could not read" in r.data)
 r = c.post("/regional", data={"csrf": "bad", "zones": A.DEMO_ZONES_CSV})

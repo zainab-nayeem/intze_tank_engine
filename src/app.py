@@ -18,6 +18,7 @@ The project data is the same project_state.json the command-line tracker uses.
 
 import io
 import json
+import math
 import os
 import secrets
 from contextlib import redirect_stdout
@@ -30,6 +31,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import construction_tracker as ct
 import optimizer as opt
 import regional_planner as rp
+import codes
+import india_locations as loc
+import hydraulics
 from map_svg import regional_svg
 from tank_geometry import build_scene
 from cost_model import total_relative_cost
@@ -180,15 +184,71 @@ DESIGN_LIMITS = {
 }
 
 
+def _fill_from_place(args, form):
+    """Site values from a town or lat/lon, a soil type and ground levels (GET form on the design page)."""
+    place = {"town": args.get("town", ""), "lat": args.get("lat", ""), "lon": args.get("lon", ""),
+             "soil_type": args.get("soil_type", ""), "storeys": int(args.get("storeys") or 2),
+             "ground_tank": args.get("ground_tank", ""), "ground_zone": args.get("ground_zone", ""),
+             "dist_km": args.get("dist_km", "")}
+    notes = []
+    if args.get("capacity_kl"):
+        form["capacity_kl"] = args.get("capacity_kl")
+    try:
+        site = None
+        if place["town"]:
+            site = loc.site_from_town(place["town"])
+        elif place["lat"] and place["lon"]:
+            lat, lon = float(place["lat"]), float(place["lon"])
+            if not (6 <= lat <= 38 and 68 <= lon <= 98):
+                raise ValueError("That point is outside India.")
+            site = loc.site_from_point(lat, lon)
+        if site:
+            form["wind_speed_m_s"], form["seismic_zone_factor"] = site["wind_speed_m_s"], site["seismic_zone_factor"]
+            notes.append(f"Seismic zone {site['seismic_zone']} (Z = {site['seismic_zone_factor']}), basic wind speed "
+                         f"{site['wind_speed_m_s']:.0f} m/s. {site['note']}")
+            if site["warning"]:
+                notes.append(site["warning"])
+        if place["soil_type"]:
+            if place["soil_type"] not in codes.TYPICAL_SBC_KPA:
+                raise ValueError("Unknown soil type.")
+            form["soil_bearing_kpa"] = codes.TYPICAL_SBC_KPA[place["soil_type"]]
+            form["seismic_soil_type"] = codes.SEISMIC_SOIL_TYPE[place["soil_type"]]
+            notes.append(f"Soil '{place['soil_type']}': typical bearing {form['soil_bearing_kpa']} kPa and "
+                         f"'{form['seismic_soil_type']}' soil for the earthquake spectrum. Typical values only: "
+                         "confirm with a soil investigation.")
+        if place["ground_tank"] and place["ground_zone"] and place["dist_km"]:
+            cap = float(form["capacity_kl"])
+            demand = cap * 3                                    # storage is 1/3 of the daily demand
+            pop = demand * 1000 / 135
+            zone = {"name": "the farthest area", "lat": 0.0, "lon": float(place["dist_km"]) / 111.32,
+                    "ground_m": float(place["ground_zone"]), "design_pop": pop, "demand_kl_day": demand,
+                    "storeys": place["storeys"]}
+            need, _, rows = hydraulics.staging_needed({"lat": 0.0, "lon": 0.0, "ground_m": float(place["ground_tank"])},
+                                                      [zone])
+            h = rows[0]
+            form["staging_height_m"] = max(10, math.ceil(need))
+            notes.append(f"Staging height {form['staging_height_m']} m: rise {h['rise_m']} m + residual head "
+                         f"{h['residual_m']:.0f} m ({place['storeys']}-storey houses, CPHEEO) + friction {h['friction_m']} m "
+                         f"in {h['length_m']} m of {h['dia_mm']} mm pipe at the peak flow {h['peak_lps']} L/s "
+                         f"(Hazen-Williams, C = 130); at least 10 m.")
+    except ValueError as e:
+        flash(str(e), "error")
+    return place, notes
+
+
 @app.route("/design", methods=["GET", "POST"])
 @need("view")
 def design():
     form = {"capacity_kl": 500, "staging_height_m": 16, "soil_bearing_kpa": 150,
-            "wind_speed_m_s": 44, "seismic_zone_factor": 0.16}
+            "wind_speed_m_s": 44, "seismic_zone_factor": 0.16, "seismic_soil_type": "medium"}
+    place, place_notes = _fill_from_place(request.args, form) if request.method == "GET" and request.args else (
+        {"storeys": 2}, [])
     results = None
     ideas = None
     dropped = 0
     if request.method == "POST":
+        soil_kind = request.form.get("seismic_soil_type", "medium")
+        form["seismic_soil_type"] = soil_kind if soil_kind in ("rock", "medium", "soft") else "medium"
         vals = {}
         for key, (lo, hi, label) in DESIGN_LIMITS.items():
             raw = request.form.get(key, "").strip()
@@ -197,18 +257,19 @@ def design():
                 v = float(raw)
             except ValueError:
                 flash(f"{label}: enter a number.", "error")
-                return render_template("design.html", page="design", form=form,
-                                       results=None, dropped=0, limits=DESIGN_LIMITS)
+                return render_template("design.html", page="design", form=form, results=None, dropped=0,
+                                       limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
             if not lo <= v <= hi:
                 flash(f"{label} must be between {lo} and {hi}.", "error")
-                return render_template("design.html", page="design", form=form,
-                                       results=None, dropped=0, limits=DESIGN_LIMITS)
+                return render_template("design.html", page="design", form=form, results=None, dropped=0,
+                                       limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
             vals[key] = v
         site = {"capacity_liters": vals["capacity_kl"] * 1000,
                 "staging_height_m": vals["staging_height_m"],
                 "soil_bearing_kpa": vals["soil_bearing_kpa"],
                 "wind_speed_m_s": vals["wind_speed_m_s"],
-                "seismic_zone_factor": vals["seismic_zone_factor"]}
+                "seismic_zone_factor": vals["seismic_zone_factor"],
+                "seismic_soil_type": form["seismic_soil_type"]}
         try:
             cands = quiet(opt.run_optimization, site)
             results, dropped = quiet(opt.refine_with_real_engine, cands, site)
@@ -216,7 +277,11 @@ def design():
         except Exception:
             flash("The design could not be computed for these inputs. Check them and try again.", "error")
     return render_template("design.html", page="design", form=form, results=results, ideas=ideas,
-                           dropped=dropped, limits=DESIGN_LIMITS)
+                           dropped=dropped, limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
+
+
+def _design_page_extras(place, notes):
+    return {"place": place, "place_notes": notes, "towns": loc.town_names(), "soil_types": list(codes.TYPICAL_SBC_KPA)}
 
 
 # ------------------------------------------------------------ design detail (3D + printable summary)
@@ -275,13 +340,17 @@ def design_detail():
         if grade not in (20, 25, 30, 35, 40):
             raise ValueError("Concrete grade must be 20, 25, 30, 35 or 40.")
         hd = round(_num("hd_ratio", 0.3, 1.0, "Tank shape H/D", src), 2) if src.get("hd_ratio") else 0.6
+        soil_kind = src.get("seismic_soil_type") or "medium"
+        if soil_kind not in ("rock", "medium", "soft"):
+            raise ValueError("Soil type for the earthquake spectrum must be rock, medium or soft.")
     except ValueError as e:
         flash(str(e), "error")
         return redirect(url_for("design"))
     inputs = DesignInputs(
         capacity_liters=vals["capacity_kl"] * 1000, staging_height_m=vals["staging_height_m"], num_columns=n,
         soil_bearing_capacity_kpa=vals["soil_bearing_kpa"], concrete_grade_mpa=float(grade),
-        basic_wind_speed_m_s=vals["wind_speed_m_s"], seismic_zone_factor=vals["seismic_zone_factor"], hd_ratio=hd)
+        basic_wind_speed_m_s=vals["wind_speed_m_s"], seismic_zone_factor=vals["seismic_zone_factor"], hd_ratio=hd,
+        seismic_soil_type=soil_kind)
     out = design_intze_tank(inputs)
     cost = total_relative_cost(out.concrete_volume_m3, grade, n, out.estimated_steel_kg)
     scene = build_scene(inputs, out)
@@ -303,14 +372,7 @@ def design_detail():
 
 
 # ------------------------------------------------------------ regional planner
-DEMO_ZONES_CSV = """name,lat,lon,population,area_km2,density_per_km2,lpcd,growth_rate_pct
-DEMO Zone A,26.7200,88.4300,18000,,,135,1.5
-DEMO Zone B,26.7290,88.4380,12000,,,135,1.5
-DEMO Zone C,26.7120,88.4420,,1.80,6500,135,2.0
-DEMO Zone D,26.7350,88.4250,6000,,,100,1.0
-DEMO Zone E,26.7080,88.4250,,0.66,5500,135,1.5
-DEMO Zone F,26.7400,88.4500,9500,,,135,1.5
-"""
+DEMO_ZONES_CSV = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "zones_demo.csv"), encoding="utf-8").read()
 
 
 @app.route("/regional", methods=["GET", "POST"])
@@ -322,7 +384,8 @@ def regional():
         text = (request.form.get("zones") or "").strip() + "\n"
         if len(text) > 20000:
             flash("That is too much text for a zone list (limit 20,000 characters).", "error")
-            return render_template("regional.html", page="regional", text=text, result=None)
+            return render_template("regional.html", page="regional", text=text, result=None,
+                                   soil_types=list(codes.TYPICAL_SBC_KPA))
         try:
             zones = rp.load_zones_from_text(text)
             if not zones:
@@ -333,13 +396,16 @@ def regional():
                       "Increase the radius, allow bigger tanks or add zones.", "error")
             else:
                 best = min(arrangements, key=rp.total)
-                map_svg = regional_svg(zones, best)
+                net = rp.network_for(best)
+                map_svg = regional_svg(zones, best, network=net)
                 tanks = []
                 for i, grp in enumerate(sorted(best["groups"], key=lambda g_: g_["zones"]), 1):
                     d = grp["design"]
                     tanks.append({"no": i, "cap": grp["capacity_kl"], "need": grp["need_kl"],
                                   "serves": ", ".join(zones[j]["name"] for j in grp["zones"]),
-                                  "staging": grp["staging_m"], "far": max(grp["dists"]), "d": d})
+                                  "staging": grp["staging_m"], "far": max(grp["dists"]), "d": d,
+                                  "ground": grp["ground_m"], "staging_need": grp["staging_need_m"],
+                                  "governs": grp["staging_governs"], "hyd": grp["hydraulics"]})
                 by_k = []
                 for k in sorted({a_["k"] for a_ in arrangements}):
                     a2 = min((x for x in arrangements if x["k"] == k), key=rp.total)
@@ -350,14 +416,15 @@ def regional():
                     b2 = min(arrangements, key=lambda a_: rp.total(a_, oh))
                     sens.append({"oh": oh, "k": b2["k"], "total": rp.total(b2, oh)})
                 result = {"zones": zones, "tanks": tanks, "best": best, "total": rp.total(best),
-                          "by_k": by_k, "sens": sens, "map_svg": map_svg,
+                          "by_k": by_k, "sens": sens, "map_svg": map_svg, "net": net,
                           "years": rp.DESIGN_YEARS, "frac": rp.STORAGE_FRACTION,
                           "radius": rp.MAX_SERVICE_RADIUS_KM, "overhead": rp.SITE_OVERHEAD}
         except SystemExit as e:
             flash(str(e), "error")
         except Exception as e:
             flash(f"Could not read the zone list: {e}", "error")
-    return render_template("regional.html", page="regional", text=text, result=result)
+    return render_template("regional.html", page="regional", text=text, result=result,
+                           soil_types=list(codes.TYPICAL_SBC_KPA))
 
 
 @app.route("/advice")

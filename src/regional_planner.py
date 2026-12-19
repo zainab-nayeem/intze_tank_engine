@@ -27,9 +27,16 @@ unless stated):
   - Storage = 1/3 of daily demand (typical balancing storage guidance for
     intermittent supply); fire/emergency reserve NOT included.
   - Design period 30 years, geometric population growth.
-  - Staging height from a placeholder hydraulic rule (12 m + 2 m per km to
-    the farthest zone, 12-24 m) -- to be replaced by a real hydraulic
-    analysis.
+  - Staging height from the ground levels (hydraulics.py): high enough that
+    the farthest/highest zone still gets the CPHEEO residual head at peak
+    flow after Hazen-Williams pipe friction. Without ground levels the ground
+    is taken as flat. Minimum staging 10 m.
+  - Wind speed and seismic zone: typed per zone, or (if left blank) looked up
+    from the IS 875 / IS 1893 town lists (india_locations.py).
+  - Soil: a bearing capacity typed per zone, or a soil description that gives
+    a TYPICAL value (codes.py) -- must be confirmed by a soil test.
+  - A row with kind = source is the water source (intake / treatment plant);
+    the tanks are joined to it by a minimum spanning tree of pumping mains.
   - Per-tank site overhead and the distribution cost per (ML/day x km) are
     ILLUSTRATIVE relative-cost numbers, not rate-card values; the
     sensitivity table shows how much the answer depends on them.
@@ -49,6 +56,9 @@ from models import DesignInputs
 from intze_design_engine import design_intze_tank
 from cost_model import total_relative_cost
 from location_input import polygon_area_km2, gps_distance_km
+import codes
+from india_locations import site_from_point
+from hydraulics import staging_needed, ground_level_at, supply_network
 
 # ---- editable assumptions ----
 DESIGN_YEARS = 30
@@ -58,7 +68,9 @@ MAX_SERVICE_RADIUS_KM = 2.5
 SITE_OVERHEAD = 20.0          # relative cost units per tank site
 DIST_COST_PER_ML_KM = 8.0     # relative cost units per (ML/day x km)
 INTRA_ZONE_KM = 0.5           # minimum effective distribution distance (local mains inside a zone)
-HD_RATIO = 0.9                # same baseline as the dataset / surrogate
+HD_RATIO = 0.4                # shallow tank: the cheapest shape found in validate_engine.py (check C)
+MIN_STAGING_M = 10
+MAX_STAGING_M = 30
 MAX_ZONES_EXACT = 8
 
 COLUMN_OPTIONS = [6, 8, 10, 12]
@@ -82,10 +94,18 @@ def load_zones_from_text(text):
     return load_zones_from_reader(io.StringIO(text.lstrip("\ufeff")))
 
 
+SOURCES = []      # filled by load_zones_*: rows with kind = source
+
+
 def load_zones_from_reader(f):
     zones = []
+    SOURCES.clear()
     if True:
         for row in csv.DictReader(f):
+            if (row.get("kind") or "").strip().lower() == "source":
+                SOURCES.append({"name": row["name"].strip(), "lat": float(row["lat"]), "lon": float(row["lon"]),
+                                "ground_m": _f(row.get("ground_m"), 0.0)})
+                continue
             z = {"name": row["name"].strip(), "notes": []}
             lat, lon = _f(row.get("lat")), _f(row.get("lon"))
             area = _f(row.get("area_km2"))
@@ -105,11 +125,33 @@ def load_zones_from_reader(f):
                     raise ValueError(f"Zone '{z['name']}' needs a population, or area and density.")
                 pop = area * dens
                 z["notes"].append(f"population = {area:.2f} km2 x {dens:.0f}/km2")
+            wind, seismic = _f(row.get("wind_speed_m_s")), _f(row.get("seismic_zone_factor"))
+            if wind is None or seismic is None:
+                site = site_from_point(lat, lon)
+                if wind is None:
+                    wind = site["wind_speed_m_s"]
+                if seismic is None:
+                    seismic = site["seismic_zone_factor"]
+                z["notes"].append(f"wind {wind:.0f} m/s, zone factor {seismic} from the code town lists "
+                                  f"({', '.join(site['towns_used'])})")
+                if site["warning"]:
+                    z["notes"].append(site["warning"])
+            soil_type = (row.get("soil_type") or "").strip().lower()
+            if soil_type and soil_type not in codes.TYPICAL_SBC_KPA:
+                raise ValueError(f"Zone '{z['name']}': soil_type must be one of {list(codes.TYPICAL_SBC_KPA)}.")
+            soil = _f(row.get("soil_bearing_kpa"))
+            if soil is None:
+                soil = codes.TYPICAL_SBC_KPA.get(soil_type, 150.0)
+                z["notes"].append(f"soil bearing {soil:.0f} kPa is a TYPICAL value for "
+                                  f"'{soil_type or 'unknown soil'}' -- confirm with a soil test")
+            ground = _f(row.get("ground_m"))
             z.update({
                 "lat": lat, "lon": lon, "population": pop,
-                "soil": _f(row.get("soil_bearing_kpa"), 150.0),
-                "wind": _f(row.get("wind_speed_m_s"), 44.0),
-                "seismic": _f(row.get("seismic_zone_factor"), 0.16),
+                "soil": soil, "soil_type": soil_type,
+                "seismic_soil": codes.SEISMIC_SOIL_TYPE.get(soil_type, "medium"),
+                "wind": wind, "seismic": seismic,
+                "ground_m": ground if ground is not None else 0.0, "has_ground": ground is not None,
+                "storeys": int(_f(row.get("storeys"), 2)),
                 "growth": _f(row.get("growth_rate_pct"), 1.5),
                 "lpcd": _f(row.get("lpcd"), 135.0),
             })
@@ -124,9 +166,12 @@ def load_zones_from_reader(f):
 _design_cache = {}
 
 
-def design_tank(capacity_kl, staging_m, soil, wind, seismic):
+_SOIL_RANK = {"rock": 0, "medium": 1, "soft": 2}
+
+
+def design_tank(capacity_kl, staging_m, soil, wind, seismic, seismic_soil="medium"):
     """Compromise-pick design over (columns x grade) with the real engine."""
-    key = (capacity_kl, staging_m, round(soil), round(wind, 1), round(seismic, 3))
+    key = (capacity_kl, staging_m, round(soil), round(wind, 1), round(seismic, 3), seismic_soil)
     if key in _design_cache:
         return _design_cache[key]
     cands = []
@@ -135,14 +180,16 @@ def design_tank(capacity_kl, staging_m, soil, wind, seismic):
             o = design_intze_tank(DesignInputs(
                 capacity_liters=capacity_kl * 1000, staging_height_m=staging_m, num_columns=n,
                 soil_bearing_capacity_kpa=soil, concrete_grade_mpa=float(g),
-                basic_wind_speed_m_s=wind, seismic_zone_factor=seismic, hd_ratio=HD_RATIO))
+                basic_wind_speed_m_s=wind, seismic_zone_factor=seismic, hd_ratio=HD_RATIO,
+                seismic_soil_type=seismic_soil))
             cands.append({"n": n, "grade": g,
                           "cost": total_relative_cost(o.concrete_volume_m3, g, n, o.estimated_steel_kg),
                           "axial": o.staging_extra_axial_per_column_kn,
                           "col_dia": o.staging_column_diameter_mm, "foundation": o.foundation_type,
                           "diameter": o.internal_diameter_m, "volume": o.concrete_volume_m3,
+                          "height": o.cone_height_m + o.cylindrical_wall_height_m,
                           "case": o.governing_lateral_case,
-                          "slender_warn": any("Slenderness" in w for w in o.warnings)})
+                          "slender_warn": any("NOT valid" in w for w in o.warnings)})
     front = [a for a in cands if not any(
         b["cost"] <= a["cost"] and b["axial"] <= a["axial"] and (b["cost"] < a["cost"] or b["axial"] < a["axial"])
         for b in cands if b is not a)]
@@ -187,9 +234,19 @@ def evaluate_group(zones, idx):
     elif max(dists) > MAX_SERVICE_RADIUS_KM:
         result["infeasible"] = f"farthest zone is {max(dists):.1f} km away (limit {MAX_SERVICE_RADIUS_KM} km)"
     else:
-        staging = int(min(24, max(12, round(12 + 2.0 * max(dists)))))
+        known = [(z["lat"], z["lon"], z["ground_m"]) for z in members if z["has_ground"]]
+        ground = ground_level_at(lat, lon, known) if known else 0.0
+        need, governs, hyd = staging_needed({"lat": lat, "lon": lon, "ground_m": ground}, members)
+        staging = max(MIN_STAGING_M, math.ceil(need))
+        result.update({"ground_m": ground, "staging_need_m": need, "staging_governs": governs, "hydraulics": hyd})
+        if staging > MAX_STAGING_M:
+            result["infeasible"] = (f"needs {staging} m of staging to reach {governs} (limit {MAX_STAGING_M} m): "
+                                    "use a higher site or a booster")
+            _group_cache[idx] = result
+            return result
         d = design_tank(cap, staging, min(z["soil"] for z in members),
-                        max(z["wind"] for z in members), max(z["seismic"] for z in members))
+                        max(z["wind"] for z in members), max(z["seismic"] for z in members),
+                        max((z["seismic_soil"] for z in members), key=_SOIL_RANK.get))
         result.update({"capacity_kl": cap, "staging_m": staging, "design": d,
                        "tank_cost": d["cost"],
                        "dist_cost": DIST_COST_PER_ML_KM * sum(z["demand_kl_day"] / 1000 * max(dd, INTRA_ZONE_KM)
@@ -247,13 +304,25 @@ def report(zones, arrangements):
         d = g["design"]
         names = ", ".join(zones[j]["name"] for j in g["zones"])
         print(f"\n  Tank {i}: {g['capacity_kl']} kL at {g['lat']:.4f}, {g['lon']:.4f}   serves: {names}")
-        print(f"    needs {g['need_kl']:.0f} kL | staging {g['staging_m']} m | farthest zone "
+        print(f"    needs {g['need_kl']:.0f} kL | ground {g['ground_m']:.1f} m | staging {g['staging_m']} m "
+              f"(needed {g['staging_need_m']:.1f} m to reach {g['staging_governs']}) | farthest zone "
               f"{max(g['dists']):.2f} km")
+        for h in g["hydraulics"]:
+            print(f"      to {h['zone']:<12} {h['length_m']:>5} m of {h['dia_mm']} mm pipe, peak {h['peak_lps']} L/s, "
+                  f"friction {h['friction_m']} m + rise {h['rise_m']} m + residual {h['residual_m']:.0f} m "
+                  f"= {h['need_m']} m")
         print(f"    design: {d['n']} columns, M{d['grade']}, column dia {d['col_dia']:.0f} mm, "
               f"tank dia {d['diameter']:.1f} m, {d['foundation']}, lateral load {d['axial']:.0f} kN/column "
               f"({d['case']} governs), concrete {d['volume']:.0f} m3")
         if d["slender_warn"]:
-            print("    WARNING: column slenderness limit exceeded -- add bracing tiers before use")
+            print("    WARNING: no column size passed all checks -- see the design details")
+    net = network_for(best)
+    if net:
+        print(f"\nSupply network from {SOURCES[0]['name']} (minimum spanning tree, pumping {net['hours']:.0f} h/day):")
+        for p in net["pipes"]:
+            print(f"  {p['from']:<14} -> {p['to']:<8} {p['length_m']:>5} m, {p['dia_mm']} mm, {p['flow_lps']} L/s, "
+                  f"v {p['velocity']} m/s, friction {p['friction_m']} m")
+        print(f"  total pipe {net['total_length_m'] / 1000:.2f} km | pump head needed {net['pump_head_m']} m")
 
     print("\nBest arrangement for each number of tanks:")
     print(f"  {'tanks':>5} {'total':>8} {'structures':>11} {'overhead':>9} {'distribution':>13}")
@@ -271,6 +340,22 @@ def report(zones, arrangements):
     return best
 
 
+def network_for(best):
+    """Pumping mains from the source (first kind=source row) to every tank of an arrangement."""
+    if not SOURCES:
+        return None
+    from hydraulics import PUMPING_HOURS
+    tanks = []
+    for i, g in enumerate(sorted(best["groups"], key=lambda g: g["zones"]), 1):
+        tanks.append({"name": f"Tank {i}", "lat": g["lat"], "lon": g["lon"], "ground_m": g["ground_m"],
+                      "demand_kl_day": g["need_kl"] / STORAGE_FRACTION,
+                      "top_level_m": g["ground_m"] + g["staging_m"] + g["design"]["height"]})
+    net = supply_network(SOURCES[0], tanks)
+    net["hours"] = PUMPING_HOURS
+    net["source"] = SOURCES[0]
+    return net
+
+
 def save_outputs(zones, best):
     with open("regional_plan.csv", "w", newline="") as f:
         w = csv.writer(f)
@@ -286,7 +371,7 @@ def save_outputs(zones, best):
     with open("regional_map.html", "w", encoding="utf-8") as f:
         f.write("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Regional plan</title></head>"
                 f"<body style='font-family:Arial,sans-serif;margin:16px'><h2>Regional plan: {best['k']} tank(s)</h2>"
-                + regional_svg(zones, best, width=800, height=600) + "</body></html>")
+                + regional_svg(zones, best, width=800, height=600, network=network_for(best)) + "</body></html>")
     print("\nSaved: regional_plan.csv, regional_map.html")
 
 

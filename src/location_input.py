@@ -1,11 +1,7 @@
 """
-Location input helpers -- turns a drawn map polygon or GPS point into
-usable numbers for the design/siting pipeline.
-
-v0.1: pure geometry, no external data dependency yet. Population and
-soil auto-lookup (from bundled datasets) plug in here in Checkpoint 3
-once we pick the actual dataset -- kept separate so the geometry math
-can be tested and trusted independently first.
+Location geometry helpers: area of a drawn polygon (lat/lon points) and GPS distances.
+Site values from a place (seismic zone, wind speed) are in india_locations.py; ground
+levels, staging height and pipes are in hydraulics.py.
 """
 
 import math

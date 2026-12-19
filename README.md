@@ -11,12 +11,14 @@ Credits, libraries and originality statement: see [THIRD_PARTY.md](THIRD_PARTY.m
 | IS code values | `src/codes.py` | Every permissible stress, factor and table used, each with the IS code it comes from |
 | Members | `src/wall_design.py`, `src/shells.py`, `src/staging_design.py`, `src/foundation_design.py` | Wall (IS 3370), domes, cone and ring beams (membrane theory), columns (IS 456 Annex B), footings or raft |
 | Wind and earthquake | `src/wind_seismic.py` | IS 875 (Part 3) wind with height factor k2; IS 1893 (Part 2) two-mass model (impulsive + convective water), tank full and empty, sloshing wave |
-| Validation | `src/validate_engine.py` | 121 checks: every main result recalculated independently (IS tables re-typed), direction-of-change checks, published optimum H/D, equilibrium |
+| Validation | `src/validate_engine.py` | 132 checks: every main result recalculated independently (IS tables re-typed), direction-of-change checks, published optimum H/D, equilibrium, site look-up and pipe hydraulics |
 | ML surrogate | `src/generate_dataset.py`, `src/train_surrogate.py` | Fast predictions trained on 20,000 designs made by the engine itself (synthetic data) |
 | Optimiser | `src/optimizer.py` | NSGA-II over columns, grade **and tank shape (H/D)**; candidates are re-computed on the real engine; also one design idea per tank shape |
 | Adaptive re-optimiser | `src/adaptive_reoptimizer.py` | Re-plans when stock, budget or site limits change |
 | Construction tracker | `src/construction_tracker.py` | Stage locks, stock, minimal-change options, as-built check |
-| Regional planner | `src/regional_planner.py` | Demand forecast, storage, best grouping of zones into tanks |
+| Site from a place | `src/india_locations.py` | Seismic zone and basic wind speed from the IS 1893 and IS 875 town lists (76 towns), by town name or by latitude/longitude |
+| Water supply hydraulics | `src/hydraulics.py` | Staging height from ground levels (CPHEEO residual head + Hazen-Williams friction), pipe sizes, pumping-main network from the source (minimum spanning tree) |
+| Regional planner | `src/regional_planner.py` | Demand forecast, storage, best grouping of zones into tanks, staging from ground levels, soil type, supply network |
 | 3D and map | `src/tank_geometry.py`, `src/static/tank3d.js`, `src/map_svg.py` | Our own 3D drawing of the designed tank (to scale) and our own SVG map; no outside libraries |
 | Web app | `src/app.py` | Roles, project pages, design options, 3D view, printable summary, regional planner |
 
@@ -39,9 +41,9 @@ Open http://127.0.0.1:5000 . Demo accounts (change before any real use):
 
 ## Pages
 - **Overview / Site desk / Advice**: project state, stage progress, stock, and the tracker's advice when something changes.
-- **Design**: enter capacity and site values, get the Pareto options (cost against load on columns) and one idea per tank shape, each with a **Details and 3D** page.
+- **Design**: pick a town (or latitude/longitude), soil type and ground levels to fill the site values, then get the Pareto options (cost against load on columns) and one idea per tank shape, each with a **Details and 3D** page.
 - **Design details**: full engine output, warnings, assumptions, a 3D model and a print / save-as-PDF button.
-- **Regional**: paste a zone list (CSV), get the cheapest grouping of zones into tanks, a map and a sensitivity table.
+- **Regional**: paste a zone list (CSV) with the water source, get the cheapest grouping of zones into tanks, each tank's staging height from the ground levels, the pumping-main network, a map and a sensitivity table.
 
 ## Test
 ```
@@ -56,5 +58,7 @@ Checks login, role limits, CSRF, input validation, and that no page links to an 
   volume (as the code allows); the staging stiffness treats the bracing as rigid.
 - The foundation is an isolated footing or a ring/full raft; piles are only flagged, not designed.
 - Steel for the girder, bracing and foundation uses typical percentages; the wall, cone, ring beams and domes use designed areas.
+- Ground levels are typed in (for example from Google Earth); there is no built-in terrain model. Site values from the
+  town lists must be checked against the code maps for sites far from a listed town.
 - Not yet compared with a real project designed with the original VB5 program. Decision-support only: a licensed
   structural engineer must check and sign off any design.

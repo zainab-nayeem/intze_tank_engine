@@ -31,6 +31,10 @@ Four kinds of checks:
   D. EQUILIBRIUM -- loads going in must come out: water weight = 9.81 x volume, foundation
      load = tank + water + roof live load + staging.
 
+  E. SITE AND WATER SUPPLY -- town look-ups return the values printed in the IS 875 / IS 1893
+     town lists; Hazen-Williams loss recomputed by hand; the minimum spanning tree is never
+     longer than joining every tank straight to the source; staging = rise + residual + friction.
+
 What this does NOT prove: that the engine equals a full design office calculation
 (no bar detailing, no crack-width calculation, no pile design). Comparison against a
 real project design made with the original VB5 program is the next step.
@@ -256,6 +260,37 @@ def C_literature():
     return rows
 
 
+def E_site_and_supply():
+    import india_locations as loc
+    import hydraulics as hy
+    g = "E site and supply"
+    for town, zone, wind in [("Gangtok", "IV", 47), ("Chennai", "III", 50), ("Bengaluru", "II", 33),
+                             ("Bhuj", "V", 50), ("Darbhanga", "V", 55)]:
+        s = loc.site_from_town(town)
+        check_true(g, f"{town}: zone {zone}, wind {wind} m/s (code town lists)",
+                   s["seismic_zone"] == zone and s["wind_speed_m_s"] == wind, f"{s['seismic_zone']}, {s['wind_speed_m_s']}")
+    s = loc.site_from_point(27.19, 88.50)          # SMIT, between Gangtok and Darjeeling
+    check_true(g, "point near two towns takes the higher zone", s["seismic_zone"] == "IV", s["note"])
+    # Hazen-Williams by hand: 100 L/s in 300 mm, 1000 m, C 130
+    q, d, L, C = 0.100, 0.300, 1000.0, 130.0
+    hf = 10.67 * L * q ** 1.852 / (C ** 1.852 * d ** 4.87)
+    check(g, "Hazen-Williams friction, 100 L/s, 300 mm, 1 km (m)", hy.hazen_williams_loss(1000, 0.1, 300), hf)
+    dia, v = hy.choose_pipe(0.1)
+    check_true(g, "chosen pipe keeps velocity <= 1.5 m/s and Q = A v", v <= 1.5 and abs(v - 0.1 / (math.pi * (dia / 1000) ** 2 / 4)) < 1e-9,
+               f"{dia} mm, {v:.2f} m/s")
+    src = {"name": "S", "lat": 26.748, "lon": 88.415, "ground_m": 118}
+    tanks = [{"name": f"T{i}", "lat": la, "lon": lo, "ground_m": 120, "top_level_m": 150, "demand_kl_day": 2000}
+             for i, (la, lo) in enumerate([(26.720, 88.430), (26.729, 88.438), (26.711, 88.438), (26.740, 88.450)])]
+    net = hy.supply_network(src, tanks)
+    star = sum(loc.distance_km(src["lat"], src["lon"], t["lat"], t["lon"]) for t in tanks) * 1000 * hy.ROUTE_FACTOR
+    check_true(g, "spanning tree is not longer than a star from the source", net["total_length_m"] <= star + 1,
+               f"{net['total_length_m']} m vs {star:.0f} m")
+    check_true(g, "every tank is connected exactly once", len(net["pipes"]) == len(tanks))
+    z = {"name": "Z", "lat": 0.0, "lon": 0.01, "ground_m": 130, "design_pop": 20000, "demand_kl_day": 2700, "storeys": 2}
+    need, _, rows = hy.staging_needed({"lat": 0.0, "lon": 0.0, "ground_m": 124}, [z])
+    check(g, "staging = rise + residual head + friction (m)", need, 6 + 12 + rows[0]["friction_m"], abs_tol=0.02)
+
+
 def main():
     A_independent(500_000, 16, 8, 25, 0.6)
     A_independent(1_000_000, 20, 12, 30, 0.5, wind=50, zone=0.24, soil="soft", sbc=120)
@@ -264,6 +299,7 @@ def main():
     A_independent(100_000, 10, 6, 25, 0.7, wind=55, zone=0.10, soil="rock", sbc=250)   # wind can govern a small tank
     B_sanity()
     C_literature()
+    E_site_and_supply()
 
     total = len(RESULTS)
     fails = [r for r in RESULTS if r["result"] == "FAIL"]

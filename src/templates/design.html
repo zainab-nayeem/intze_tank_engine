@@ -2,10 +2,38 @@
 {% block title %}Design · Intze Tank Platform{% endblock %}
 {% block content %}
 <section>
+  <h2>Fill the site values from the place</h2>
+  <p class="sub">Pick a town (or type latitude and longitude) and the soil type; the wind speed and seismic zone come from the IS 875 and IS 1893 town lists and the soil bearing is a typical value for that soil, to be confirmed by a soil test. Give ground levels to work out the staging height the water pressure needs. Everything filled in can still be changed below.</p>
+  <form class="card" method="get" action="{{ url_for('design') }}">
+    <div class="row">
+      <div class="field"><label for="town">Town</label>
+        <select id="town" name="town"><option value="">(use latitude / longitude)</option>{% for t in towns %}<option value="{{ t }}" {% if place.town == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="lat">Latitude</label><input id="lat" name="lat" type="number" step="0.0001" value="{{ place.lat }}"></div>
+      <div class="field"><label for="lon">Longitude</label><input id="lon" name="lon" type="number" step="0.0001" value="{{ place.lon }}"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="soil_type">Soil type</label>
+        <select id="soil_type" name="soil_type"><option value="">(keep the value below)</option>{% for s in soil_types %}<option value="{{ s }}" {% if place.soil_type == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="storeys">Houses (storeys)</label>
+        <select id="storeys" name="storeys">{% for n in (1, 2, 3) %}<option value="{{ n }}" {% if place.storeys == n %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="ground_tank">Ground level at tank (m)</label><input id="ground_tank" name="ground_tank" type="number" step="0.1" value="{{ place.ground_tank }}"></div>
+      <div class="field"><label for="ground_zone">Ground level at farthest / highest area (m)</label><input id="ground_zone" name="ground_zone" type="number" step="0.1" value="{{ place.ground_zone }}"></div>
+      <div class="field"><label for="dist_km">Distance to it (km)</label><input id="dist_km" name="dist_km" type="number" step="0.1" value="{{ place.dist_km }}"></div>
+    </div>
+    <input type="hidden" name="capacity_kl" value="{{ form.capacity_kl }}">
+    <button class="btn" type="submit">Fill the values</button>
+  </form>
+  {% for n in place_notes %}<p class="note">{{ n }}</p>{% endfor %}
+</section>
+
+<section>
   <h2>Design</h2>
-  <p class="sub">Enter the site and the optimiser returns the best trade-offs between cost and load on each staging column. Every design shown has been re-computed on the real design engine. Costs are relative and illustrative, and wind and seismic use simplified static methods.</p>
+  <p class="sub">Enter the site and the optimiser returns the best trade-offs between cost and load on each staging column. Every design shown has been re-computed on the real design engine. Costs are relative and illustrative, wind follows IS 875 (Part 3) and earthquake the IS 1893 (Part 2) two-mass method.</p>
   <form class="card" method="post" action="{{ url_for('design') }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="seismic_soil_type" value="{{ form.seismic_soil_type }}">
     <div class="row">
       <div class="field"><label for="capacity_kl">{{ limits.capacity_kl[2] }}</label>
         <input id="capacity_kl" name="capacity_kl" type="number" step="10" value="{{ form.capacity_kl }}" required></div>
@@ -33,6 +61,7 @@
     <input type="hidden" name="soil_bearing_kpa" value="{{ form.soil_bearing_kpa }}">
     <input type="hidden" name="wind_speed_m_s" value="{{ form.wind_speed_m_s }}">
     <input type="hidden" name="seismic_zone_factor" value="{{ form.seismic_zone_factor }}">
+    <input type="hidden" name="seismic_soil_type" value="{{ form.seismic_soil_type }}">
     <div class="row">
       <div class="field"><label for="num_columns">Columns</label>
         <select id="num_columns" name="num_columns">{% for n in (6, 8, 10, 12) %}<option value="{{ n }}" {% if n == 10 %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
@@ -55,7 +84,7 @@
       <h3>{{ r.num_columns }} columns, M{{ r.concrete_grade_mpa }}, H/D {{ r.hd_ratio }}</h3>
       <p>Relative cost {{ '%.1f'|format(r.real_cost) }} · extra axial load {{ '%.0f'|format(r.real_extra_axial_kn) }} kN per column · column diameter {{ '%.0f'|format(r.real_column_dia_mm) }} mm · tank diameter {{ '%.2f'|format(r.real_diameter_m) }} m</p>
     </div>
-    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
+    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, seismic_soil_type=form.seismic_soil_type, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
   </div>
   {% endfor %}
 </section>
@@ -70,7 +99,7 @@
       <h3>H/D {{ r.hd_ratio }}: {{ '%.2f'|format(r.real_diameter_m) }} m wide × {{ '%.2f'|format(r.wall_height_m) }} m tall</h3>
       <p>{{ r.num_columns }} columns of {{ '%.0f'|format(r.real_column_dia_mm) }} mm, M{{ r.concrete_grade_mpa }} · concrete {{ '%.0f'|format(r.concrete_m3) }} m³ · steel {{ '%.1f'|format(r.steel_kg / 1000) }} t · relative cost {{ '%.1f'|format(r.real_cost) }}</p>
     </div>
-    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
+    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, seismic_soil_type=form.seismic_soil_type, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
   </div>
   {% endfor %}
 </section>

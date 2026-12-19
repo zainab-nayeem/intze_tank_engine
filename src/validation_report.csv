@@ -120,3 +120,14 @@ B physical sense,higher wind speed -> base moment not smaller,,,PASS,
 C literature,400 kL: cheapest H/D lies in the published 0.3-0.6 band,,,PASS,best H/D 0.3
 C literature,800 kL: cheapest H/D lies in the published 0.3-0.6 band,,,PASS,best H/D 0.3
 C literature,1200 kL: cheapest H/D lies in the published 0.3-0.6 band,,,PASS,best H/D 0.3
+E site and supply,"Gangtok: zone IV, wind 47 m/s (code town lists)",,,PASS,"IV, 47.0"
+E site and supply,"Chennai: zone III, wind 50 m/s (code town lists)",,,PASS,"III, 50.0"
+E site and supply,"Bengaluru: zone II, wind 33 m/s (code town lists)",,,PASS,"II, 33.0"
+E site and supply,"Bhuj: zone V, wind 50 m/s (code town lists)",,,PASS,"V, 50.0"
+E site and supply,"Darbhanga: zone V, wind 55 m/s (code town lists)",,,PASS,"V, 55.0"
+E site and supply,point near two towns takes the higher zone,,,PASS,"Listed towns within 75 km: Gangtok 19 km, Darjeeling 29 km. The highest zone and wind speed among them are used."
+E site and supply,"Hazen-Williams friction, 100 L/s, 300 mm, 1 km (m)",6.42,6.42,PASS,
+E site and supply,chosen pipe keeps velocity <= 1.5 m/s and Q = A v,,,PASS,"300 mm, 1.41 m/s"
+E site and supply,spanning tree is not longer than a star from the source,,,PASS,8849 m vs 17827 m
+E site and supply,every tank is connected exactly once,,,PASS,
+E site and supply,staging = rise + residual head + friction (m),25.6,25.6,PASS,
