@@ -41,7 +41,7 @@ from datetime import datetime
 
 from models import DesignInputs
 from intze_design_engine import design_intze_tank
-from cost_model import GRADE_COST_FACTOR
+from cost_model import GRADE_COST_FACTOR, STEEL_COST_PER_KG_RELATIVE
 from optimizer import HD_OPTIONS
 
 STATE_FILE = "project_state.json"
@@ -92,6 +92,23 @@ def plan_design(st, plan=None):
 
 def _factor(grade):
     return GRADE_COST_FACTOR.get(int(grade), 1.0)
+
+
+def _m3_cost(volume, grade, steel_per_m3):
+    """Relative cost of cast concrete with its steel (same units as cost_model.py)."""
+    return volume * (_factor(grade) + steel_per_m3 * STEEL_COST_PER_KG_RELATIVE)
+
+
+def _steel_rate(out):
+    return out.estimated_steel_kg / max(out.concrete_volume_m3, 1e-9)       # kg of steel per m3 of concrete
+
+
+def cost_spent(st):
+    """Relative cost of the work already cast (concrete with its steel)."""
+    _, out = plan_design(st)
+    rate = _steel_rate(out)
+    return sum(_m3_cost(st["stage_volume_m3"][s] * st["progress"][s] / 100, st["stage_grade"][s], rate)
+               for s in CONCRETE_STAGES if s in st["stage_grade"])
 
 
 # ------------------------------------------------------------------ state
@@ -231,15 +248,32 @@ def _need_by_grade(st, n, grade_for_free, hd):
     need, cost = {}, 0.0
     inputs, out = _design(st["site"], n, grade_for_free, hd, st.get("geometry"))
     free_vol = stage_volumes(inputs, out)
+    rate = _steel_rate(out)
     for s in CONCRETE_STAGES:
         p = st["progress"][s] / 100.0
         if s in st["stage_grade"]:                       # started: locked grade & volume
             g, v = st["stage_grade"][s], st["stage_volume_m3"][s] * (1 - p)
+            if v > 0 and grade_for_free != g and can_finish_with(st, s, grade_for_free, n, hd):
+                g = grade_for_free                       # the rest of this stage in another grade
         else:                                            # not started: free to choose
             g, v = grade_for_free, free_vol[s]
         need[g] = need.get(g, 0.0) + v
-        cost += v * _factor(g)
+        cost += _m3_cost(v, g, rate)
     return need, cost, out
+
+
+def can_finish_with(st, stage, grade, n, hd):
+    """May the unfinished part of a started stage be cast in another grade?
+    A STRONGER grade is always safe. A WEAKER grade only for the columns, and only if the
+    columns already cast are still big enough when designed with that grade."""
+    locked = st["stage_grade"][stage]
+    if grade >= locked:
+        return True
+    if stage == "staging" and st["built"]:
+        b = st["built"]
+        _, out = _design(st["site"], b["num_columns"], grade, hd, st.get("geometry"))
+        return out.staging_column_diameter_mm <= b["column_dia_mm"] + 0.5
+    return False
 
 
 def _stock_ok(st, need):
@@ -300,12 +334,15 @@ def analyse(st):
                     * b["staging_height_m"]
             shortfall = {"built_mm": b["column_dia_mm"], "required_mm": req,
                          "jacket_m3": round(extra, 2),
-                         "jacket_cost": round(extra * _factor(b["grade"]), 2)}
+                         "jacket_cost": round(_m3_cost(extra, b["grade"], 78.5), 2)}     # 1 % steel = 78.5 kg/m3
     found_short = None
     if st.get("built_foundation"):
         bf = st["built_foundation"]
         if cur_out.foundation_area_m2 > bf["area_m2"] * 1.001:
-            found_short = {"built_m2": bf["area_m2"], "required_m2": cur_out.foundation_area_m2}
+            extra = (cur_out.foundation_area_m2 - bf["area_m2"]) * cur_out.foundation_depth_mm / 1000
+            fg = st["stage_grade"].get("foundation", plan_g)
+            found_short = {"built_m2": bf["area_m2"], "required_m2": cur_out.foundation_area_m2,
+                           "extra_m3": round(extra, 2), "extra_cost": round(_m3_cost(extra, fg, _steel_rate(cur_out)), 2)}
     return {"options": options, "current_cost": round(cur_cost, 2), "current_short": cur_short,
             "shortfall": shortfall, "foundation_short": found_short, "current_need": cur_need,
             "current_out": cur_out}
@@ -349,7 +386,8 @@ def advise(st):
         problems = True
         f = a["foundation_short"]
         print(f"! BUILT FOUNDATION TOO SMALL: built {f['built_m2']:.1f} m2, now required {f['required_m2']:.1f} m2. "
-              "The foundation must be extended (designed by a structural engineer).")
+              f"Indicative fix: extend it -- about {f['extra_m3']} m3 extra concrete, relative cost +{f['extra_cost']}. "
+              "A structural engineer must design this.")
     if a["current_short"]:
         problems = True
         for g, (need, have) in a["current_short"].items():
@@ -396,6 +434,13 @@ def accept(st, number):
         print("No such option. Run 'advise' first.")
         return
     o = opts[i]
+    for s in CONCRETE_STAGES:                         # started, unfinished stages that switch grade
+        if s in st["stage_grade"] and st["progress"][s] < 100 and st["stage_grade"][s] != o["grade"] \
+                and can_finish_with(st, s, o["grade"], o["num_columns"], o["hd_ratio"]):
+            log(st, "decision", f"Rest of stage '{s}' to be cast in M{o['grade']} instead of M{st['stage_grade'][s]}.")
+            if s == "staging" and st["built"]:
+                st["built"]["grade"] = min(st["built"]["grade"], o["grade"])   # check the columns with the weaker grade
+            st["stage_grade"][s] = o["grade"]
     st["plan"] = {"num_columns": o["num_columns"], "grade": o["grade"], "hd_ratio": o["hd_ratio"]}
     log(st, "decision", f"Engineer accepted option {number}: plan is now "
                         f"{o['num_columns']} columns, M{o['grade']}, H/D {o['hd_ratio']} for all work not yet started.")

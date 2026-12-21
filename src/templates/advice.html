@@ -10,7 +10,7 @@
   <div class="alert"><b>Built columns are under-sized.</b> They were cast at {{ '%.0f'|format(a.shortfall.built_mm) }} mm; today's site data needs {{ '%.0f'|format(a.shortfall.required_mm) }} mm. Jacketing is roughly {{ a.shortfall.jacket_m3 }} m³ of extra concrete (relative cost +{{ a.shortfall.jacket_cost }}). A structural engineer has to design the fix.</div>
   {% endif %}
   {% if a.foundation_short %}
-  <div class="alert"><b>Built foundation is too small.</b> It was cast for {{ '%.1f'|format(a.foundation_short.built_m2) }} m²; today's loads need {{ '%.1f'|format(a.foundation_short.required_m2) }} m². It must be extended, designed by a structural engineer.</div>
+  <div class="alert"><b>Built foundation is too small.</b> It was cast for {{ '%.1f'|format(a.foundation_short.built_m2) }} m²; today's loads need {{ '%.1f'|format(a.foundation_short.required_m2) }} m². Indicative fix: extend it, about {{ a.foundation_short.extra_m3 }} m³ more concrete (relative cost +{{ a.foundation_short.extra_cost }}), designed by a structural engineer.</div>
   {% endif %}
   {% for g, pair in a.current_short.items() %}
   <div class="alert"><b>Not enough M{{ g }} in store.</b> The current plan needs {{ '%.1f'|format(pair[0]) }} m³ and {{ '%.1f'|format(pair[1]) }} m³ is available.</div>
