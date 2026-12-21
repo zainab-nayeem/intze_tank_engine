@@ -7,7 +7,12 @@
 
   <div class="card" style="padding:14px">
     <div class="row" style="align-items:flex-end">
-      <div class="field"><label for="goto">Go to town</label>
+      <div class="field"><label for="q">Search a place (village, area, road, landmark)</label><input id="q" placeholder="Majitar, Sikkim"></div>
+      <div class="field"><button class="btn" type="button" id="search">Search</button></div>
+    </div>
+    <div id="results" style="margin:6px 0"></div>
+    <div class="row" style="align-items:flex-end">
+      <div class="field"><label for="goto">or go to a code-list town</label>
         <select id="goto"><option value="">(choose)</option>{% for t in towns %}<option value="{{ t[1] }},{{ t[2] }}">{{ t[0] }}</option>{% endfor %}</select></div>
       <div class="field"><label for="ll">or latitude, longitude</label><input id="ll" placeholder="27.19, 88.50"></div>
       <div class="field"><button class="btn" type="button" id="go">Go</button></div>
@@ -21,8 +26,9 @@
       <button class="btn" type="button" id="zout">−</button>
     </div>
     <p class="note" id="hint">Drag to move the map, scroll to zoom.</p>
+    <p class="note" id="pointer" style="font-variant-numeric:tabular-nums">&nbsp;</p>
     <canvas id="map" style="width:100%;height:520px;display:block;border-radius:10px;cursor:crosshair;touch-action:none"></canvas>
-    <p class="note" style="margin-top:6px">Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Ground levels: Open-Meteo (Copernicus 90 m terrain model). Population: Census of India 2011; district boundaries by DataMeet (CC BY 4.0).</p>
+    <p class="note" style="margin-top:6px">Map and place search © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (Nominatim). Ground levels: Open-Meteo (Copernicus 90 m terrain model). Population: Census of India 2011; district boundaries by DataMeet (CC BY 4.0).</p>
   </div>
 </section>
 
@@ -48,7 +54,9 @@
   var rows = [];          // one per zone: {name, points, area, lat, lon, pop, ground, soil, storeys}
   var src = null;         // {name, lat, lon, ground}
   var hint = document.getElementById('hint');
-  var map = MapDraw(document.getElementById('map'), { lat: 26.72, lon: 88.43, zoom: 13, onChange: changed });
+  var map = MapDraw(document.getElementById('map'), { lat: 26.72, lon: 88.43, zoom: 13, onChange: changed,
+    onPointer: function (la, lo, z) { document.getElementById('pointer').textContent =
+      'Pointer: ' + la.toFixed(5) + ', ' + lo.toFixed(5) + '   ·   zoom ' + z.toFixed(1); } });
 
   function say(t) { hint.textContent = t; }
   function changed(kind, obj) {
@@ -114,8 +122,33 @@
   document.getElementById('go').onclick = function () {
     var v = document.getElementById('goto').value || document.getElementById('ll').value;
     var p = v.split(',').map(parseFloat);
-    if (p.length === 2 && !isNaN(p[0]) && !isNaN(p[1])) map.goTo(p[0], p[1], 14); else say('Choose a town or type "latitude, longitude".');
+    if (p.length === 2 && !isNaN(p[0]) && !isNaN(p[1])) map.goTo(p[0], p[1], 15); else say('Choose a town or type "latitude, longitude".');
   };
+
+  // Place search: OpenStreetMap's Nominatim service, limited to India (one search at a time).
+  var res = document.getElementById('results');
+  function search() {
+    var q = document.getElementById('q').value.trim();
+    if (!q) return;
+    res.textContent = 'Searching...';
+    fetch('https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=6&q=' + encodeURIComponent(q))
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (list) {
+        if (!list.length) { res.textContent = 'Nothing found. Try a bigger place nearby, or type latitude, longitude.'; return; }
+        res.innerHTML = list.map(function (p, i) {
+          return '<div><button class="btn" type="button" data-r="' + i + '" style="margin:3px 0;text-align:left">' + escapeHtml(p.display_name) + '</button></div>';
+        }).join('');
+        res.onclick = function (e) {
+          var i = e.target.getAttribute('data-r');
+          if (i === null) return;
+          var p = list[+i];
+          map.goTo(+p.lat, +p.lon, 16); res.innerHTML = ''; say('Moved to ' + p.display_name.split(',')[0] + '.');
+        };
+      })
+      .catch(function () { res.textContent = 'Place search is not reachable (internet?). Use the town list or latitude, longitude.'; });
+  }
+  document.getElementById('search').onclick = search;
+  document.getElementById('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
   document.getElementById('planform').addEventListener('submit', function (e) {
     if (!rows.length) { e.preventDefault(); say('Draw at least one zone first.'); return; }

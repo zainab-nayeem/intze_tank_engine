@@ -11,7 +11,8 @@
  * On top of the tiles we draw what the engineer adds:
  *   - zones: click the corners of an area, then "Finish zone"
  *   - the water source: one point
- * Mouse: drag to move, wheel or +/- to zoom. Touch: drag with one finger.
+ * Mouse: drag to move, wheel or +/- to zoom (smoothly, in small steps). Touch: drag with one finger.
+ * Between whole zoom levels the nearest tiles are drawn slightly larger or smaller.
  * Ground levels come from the Open-Meteo elevation service (Copernicus 90 m terrain model).
  */
 function MapDraw(canvas, opts) {
@@ -77,15 +78,22 @@ function MapDraw(canvas, opts) {
     return [la / pts.length, lo / pts.length];
   }
 
-  function draw() {
-    var wh = size(), c = worldXY(view.lat, view.lon, view.z);
+  var pending = false;
+  function draw() {                       // at most one repaint per screen frame
+    if (pending) return;
+    pending = true;
+    (window.requestAnimationFrame || setTimeout)(function () { pending = false; paint(); });
+  }
+  function paint() {
+    var wh = size(), tz = Math.round(view.z), k = Math.pow(2, view.z - tz), T = TILE * k;
+    var c = worldXY(view.lat, view.lon, tz);
     ctx.fillStyle = '#e8e8e8'; ctx.fillRect(0, 0, wh[0], wh[1]);
-    var x0 = Math.floor((c[0] - wh[0] / 2) / TILE), x1 = Math.floor((c[0] + wh[0] / 2) / TILE);
-    var y0 = Math.floor((c[1] - wh[1] / 2) / TILE), y1 = Math.floor((c[1] + wh[1] / 2) / TILE);
+    var x0 = Math.floor((c[0] - wh[0] / 2 / k) / TILE), x1 = Math.floor((c[0] + wh[0] / 2 / k) / TILE);
+    var y0 = Math.floor((c[1] - wh[1] / 2 / k) / TILE), y1 = Math.floor((c[1] + wh[1] / 2 / k) / TILE);
     for (var x = x0; x <= x1; x++) for (var y = y0; y <= y1; y++) {
-      var img = tile(view.z, x, y);
+      var img = tile(tz, x, y);
       if (img && img.complete && img.naturalWidth)
-        ctx.drawImage(img, x * TILE - c[0] + wh[0] / 2, y * TILE - c[1] + wh[1] / 2, TILE, TILE);
+        ctx.drawImage(img, (x * TILE - c[0]) * k + wh[0] / 2, (y * TILE - c[1]) * k + wh[1] / 2, T + 0.5, T + 0.5);
     }
     zones.forEach(function (zn, i) {
       poly(zn.points, 'rgba(43,125,233,0.25)', '#2b7de9', true);
@@ -108,7 +116,7 @@ function MapDraw(canvas, opts) {
   function move(x, y) {
     if (!down) return;
     var dx = x - down.x, dy = y - down.y;
-    if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+    if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
     if (moved) { var ll = latLon(down.c[0] - dx, down.c[1] - dy, view.z); view.lat = ll[0]; view.lon = ll[1]; draw(); }
   }
   function end(x, y) {
@@ -132,14 +140,32 @@ function MapDraw(canvas, opts) {
   canvas.addEventListener('touchend', function (e) { var t = e.changedTouches[0], p = local(t); end(p[0], p[1]); });
   canvas.addEventListener('wheel', function (e) {
     e.preventDefault();
-    var p = local(e), before = fromScreen(p[0], p[1]);
-    zoomBy(e.deltaY < 0 ? 1 : -1);
-    var after = fromScreen(p[0], p[1]);                      // keep the point under the mouse still
-    view.lat += before[0] - after[0]; view.lon += before[1] - after[1]; draw();
+    var d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    var dz = Math.max(-0.35, Math.min(0.35, -d / 400));      // one mouse-wheel notch = about a quarter level
+    zoomAt(local(e), dz);
   }, { passive: false });
+  canvas.addEventListener('mousemove', function (e) {
+    var p = local(e), ll = fromScreen(p[0], p[1]);
+    if (opts.onPointer) opts.onPointer(ll[0], ll[1], view.z);
+  });
   window.addEventListener('resize', draw);
 
-  function zoomBy(d) { view.z = Math.max(MIN_Z, Math.min(MAX_Z, view.z + d)); draw(); }
+  function zoomAt(p, dz) {                                   // keep the point under the mouse still
+    var before = fromScreen(p[0], p[1]);
+    view.z = Math.max(MIN_Z, Math.min(MAX_Z, view.z + dz));
+    var after = fromScreen(p[0], p[1]);
+    view.lat += before[0] - after[0]; view.lon += before[1] - after[1]; draw();
+  }
+  var anim = null;
+  function zoomBy(d) {                                       // buttons: glide one level in about 0.25 s
+    var wh = size(), target = Math.max(MIN_Z, Math.min(MAX_Z, Math.round(view.z) + d)), steps = 8;
+    if (anim) clearInterval(anim);
+    var step = (target - view.z) / steps;
+    anim = setInterval(function () {
+      zoomAt([wh[0] / 2, wh[1] / 2], step);
+      if (--steps <= 0) { clearInterval(anim); anim = null; view.z = target; draw(); }
+    }, 30);
+  }
 
   draw();
   return {
