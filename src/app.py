@@ -16,6 +16,13 @@ are replaced by environment variables on a server (see DEPLOY.md).
 The project data is the same project_state.json the command-line tracker uses.
 """
 
+import os
+# One request at a time on one CPU core (as on a free hosting plan): letting NumPy and
+# scikit-learn start a thread for every core of the shared machine only slows them down.
+for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "LOKY_MAX_CPU_COUNT"):
+    os.environ.setdefault(_var, "1")
+
+
 import io
 import json
 import math
