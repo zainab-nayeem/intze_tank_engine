@@ -178,15 +178,27 @@ def design_container(D, H, wall_t_mm, cone_angle_deg, d0, bottom_rise, top_rise,
     T_bottom = net_out * a0                                 # hoop force in the bottom ring: + tension, - compression
 
     # ---- bottom ring girder: carries everything to the columns ----
+    # A circular beam on n equally spaced columns (half-angle a = pi/n between a column and mid-span)
+    # under a uniform load w per metre of ring, radius r. Exact results for a circular beam
+    # (the same values as the coefficient tables in RCC textbooks, e.g. M = K1 w r^2 theta):
+    #   moment at a column   M1 = w r^2 (1 - a cot a)          (hogging)
+    #   moment at mid-span   M2 = w r^2 (a / sin a - 1)        (sagging)
+    #   largest torsion      Tm = w r^2 (a sin p / sin a - p),  at p = acos(sin a / a) from mid-span
+    # Torsion is turned into an equivalent bending moment Me = M + Tm (1 + D/b) / 1.7 (IS 456, 41.4.2).
     load_on_girder = W_cone_bottom + Wd                     # kN, total container load
     b_g = 600.0
     k, j, Q = wsm_factors(grade)
     d_g = 600.0
+    al = math.pi / n_columns
+    p_t = math.acos(math.sin(al) / al)
     for _ in range(30):
         girder_self = W * (b_g / 1000) * (d_g / 1000)       # kN/m
         w_g = load_on_girder / (2 * math.pi * a0) + girder_self
         span = 2 * math.pi * a0 / n_columns
-        M_g = w_g * span ** 2 / 12                          # kN m, continuous girder over the columns (approximation)
+        M_sup = w_g * a0 ** 2 * (1 - al / math.tan(al))
+        M_mid = w_g * a0 ** 2 * (al / math.sin(al) - 1)
+        T_tor = w_g * a0 ** 2 * (al * math.sin(p_t) / math.sin(al) - p_t)
+        M_g = M_sup + T_tor * (1 + d_g / b_g) / 1.7         # kN m, equivalent moment at the column
         d_need = math.sqrt(M_g * 1e6 / (Q * b_g)) + 50      # + cover
         d_new = max(600.0, math.ceil(d_need / 10) * 10)
         if d_new == d_g:
@@ -195,8 +207,9 @@ def design_container(D, H, wall_t_mm, cone_angle_deg, d0, bottom_rise, top_rise,
     girder_weight = W * (b_g / 1000) * (d_g / 1000) * math.pi * d0
     notes.append(f"Intze balance at the bottom ring: cone pushes in {H_cone_in:.1f} kN/m, dome pushes out "
                  f"{H_dome_out:.1f} kN/m, difference {net_out:+.1f} kN/m -> ring hoop force {T_bottom:+.0f} kN. "
-                 f"Bottom ring girder {b_g:.0f} x {d_g:.0f} mm, span {span:.2f} m between columns, bending moment "
-                 f"w l^2/12 = {M_g:.0f} kN m (torsion not checked).")
+                 f"Bottom ring girder (circular beam on {n_columns} columns, span {span:.2f} m): moment at a column "
+                 f"{M_sup:.0f} kN m, at mid-span {M_mid:.0f} kN m, torsion {T_tor:.0f} kN m -> equivalent moment "
+                 f"{M_g:.0f} kN m (IS 456 41.4.2) -> {b_g:.0f} x {d_g:.0f} mm.")
 
     concrete = {
         "top_dome": t1 / 1000 * area1, "top_ring": top_ring_weight / W, "wall": wall_weight / W,
@@ -215,5 +228,7 @@ def design_container(D, H, wall_t_mm, cone_angle_deg, d0, bottom_rise, top_rise,
         "steel_kg": {"top_ring": As_top * 1e-6 * math.pi * D * 7850, "mid_ring": As_mid * 1e-6 * math.pi * D * 7850,
                      "cone": As_c * 1e-6 * slant * math.pi * (R + a0) * 7850},
         "As_mid": As_mid, "As_cone": As_c,
+        "T_top": T_top, "N_top": N1, "N_bottom_dome": N2,
+        "girder": {"M_support": M_sup, "M_mid": M_mid, "torsion": T_tor, "load_kn": load_on_girder},
         "notes": notes,
     }

@@ -302,6 +302,23 @@ def E_site_and_supply():
     check(g, "staging = rise + residual head + friction (m)", need, 6 + 12 + rows[0]["friction_m"], abs_tol=0.02)
 
 
+def F_circular_girder():
+    """The bottom ring girder uses the exact circular-beam results. They must reproduce the
+    coefficient table of RCC textbooks (also printed in the 1998 VB5 project report, Table 3):
+    M = K1 w R^2 theta at a column, K2 w R^2 theta at mid-span, K3 w R^2 theta torsion."""
+    g = "F circular girder vs textbook table"
+    table = {4: (90, 0.137, 0.070, 0.021), 5: (72, 0.108, 0.054, 0.014), 6: (60, 0.089, 0.045, 0.009),
+             8: (45, 0.066, 0.030, 0.005), 10: (36, 0.054, 0.023, 0.003)}
+    for n, (theta, k1, k2, k3) in table.items():
+        a = math.pi / n
+        t = math.radians(theta)
+        p = math.acos(math.sin(a) / a)
+        ok = (abs((1 - a / math.tan(a)) - k1 * t) <= 0.002 and abs((a / math.sin(a) - 1) - k2 * t) <= 0.003
+              and abs((a * math.sin(p) / math.sin(a) - p) - k3 * t) <= 0.0015)
+        check_true(g, f"{n} columns: moment and torsion coefficients match the table", ok,
+                   f"K1 theta {1 - a / math.tan(a):.4f} vs {k1 * t:.4f}")
+
+
 def main():
     A_independent(500_000, 16, 8, 25, 0.6)
     A_independent(1_000_000, 20, 12, 30, 0.5, wind=50, zone=0.24, soil="soft", sbc=120)
@@ -311,6 +328,7 @@ def main():
     B_sanity()
     C_literature()
     E_site_and_supply()
+    F_circular_girder()
 
     total = len(RESULTS)
     fails = [r for r in RESULTS if r["result"] == "FAIL"]

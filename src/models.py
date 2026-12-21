@@ -112,6 +112,13 @@ class DesignOutputs:
     free_board_m: float = None
     hd_ratio_used: float = None
     ring_beam_steel_mm2: float = None
+    top_ring_hoop_tension_kn: float = None
+    top_dome_thrust_kn_per_m: float = None
+    bottom_dome_thrust_kn_per_m: float = None
+    wall_hoop_tension_kn_per_m: float = None
+    girder_support_moment_knm: float = None
+    girder_midspan_moment_knm: float = None
+    girder_torsion_knm: float = None
     cone_hoop_steel_mm2_per_m: float = None
     stage_volumes_m3: dict = None
     bottom_dome_rise_ratio_used: float = None

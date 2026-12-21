@@ -12,15 +12,15 @@ group,check,engine,independent,result,note
 "A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A5 convective period Tc = Cc sqrt(D/g) (s),3.27,3.271,PASS,
 "A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A5 sloshing wave = Ahc R D / 2 (m),0.422,0.422,PASS,
 "A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A5 free board >= sloshing wave (IS 1893 Part 2),,,PASS,0.45 m >= 0.422 m
-"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]","A5 base shear, tank full, SRSS of impulsive + convective (kN)",721.2,721.224,PASS,
-"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A6 wind moment is below the governing earthquake moment,,,PASS,wind 2673 vs earthquake 14065 kN m
-"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A7 extra axial load on worst column = 2M/(n r) (kN),1118.5,1118.586,PASS,
-"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A7 column end moment = (V/n) x storey height / 2 (kN m),180.3,180.3,PASS,
+"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]","A5 base shear, tank full, SRSS of impulsive + convective (kN)",721.6,721.583,PASS,
+"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A6 wind moment is below the governing earthquake moment,,,PASS,wind 2673 vs earthquake 14072 kN m
+"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A7 extra axial load on worst column = 2M/(n r) (kN),1119.08,1119.174,PASS,
+"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A7 column end moment = (V/n) x storey height / 2 (kN m),180.4,180.4,PASS,
 "A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A7 slenderness L/d <= 60 (IS 456),,,PASS,5.6
 "A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]","A7 combined stress ratio <= 1 (IS 456 Annex B-4, +33 % for wind/earthquake)",,,PASS,0.984
 "A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A8 bearing pressure under gravity <= SBC,,,PASS,92 <= 150.0 kPa
-"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A8 bearing pressure with wind/earthquake <= 1.25 SBC,,,PASS,187 <= 188 kPa (worst column load on every column: conservative)
-"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",D foundation load = tank + water + roof live load + staging (kN),8634.0,8634.0,PASS,
+"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",A8 bearing pressure with wind/earthquake <= 1.25 SBC,,,PASS,188 <= 188 kPa (worst column load on every column: conservative)
+"A [500 kL, 16 m, 8 col, M25, H/D 0.6, Z 0.16, medium soil]",D foundation load = tank + water + roof live load + staging (kN),8637.0,8637.0,PASS,
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A1 water held = cylinder + cone - bottom dome cap (m3),1000.0,1000.019,PASS,
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A1 water held = requested capacity (m3),1000.019,1000.0,PASS,
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A1 cone height = (R - a0) tan(angle) (m),1.335,1.335,PASS,
@@ -34,15 +34,15 @@ group,check,engine,independent,result,note
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A5 convective period Tc = Cc sqrt(D/g) (s),3.9,3.897,PASS,
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A5 sloshing wave = Ahc R D / 2 (m),0.901,0.901,PASS,
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A5 free board >= sloshing wave (IS 1893 Part 2),,,PASS,0.9500000000000001 m >= 0.901 m
-"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]","A5 base shear, tank full, SRSS of impulsive + convective (kN)",2051.2,2051.178,PASS,
-"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A6 wind moment is below the governing earthquake moment,,,PASS,wind 8065 vs earthquake 49434 kN m
-"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A7 extra axial load on worst column = 2M/(n r) (kN),1542.48,1542.466,PASS,
-"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A7 column end moment = (V/n) x storey height / 2 (kN m),341.9,341.867,PASS,
+"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]","A5 base shear, tank full, SRSS of impulsive + convective (kN)",2053.1,2052.986,PASS,
+"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A6 wind moment is below the governing earthquake moment,,,PASS,wind 8065 vs earthquake 49480 kN m
+"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A7 extra axial load on worst column = 2M/(n r) (kN),1543.92,1543.902,PASS,
+"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A7 column end moment = (V/n) x storey height / 2 (kN m),342.2,342.183,PASS,
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A7 slenderness L/d <= 60 (IS 456),,,PASS,5.0
-"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]","A7 combined stress ratio <= 1 (IS 456 Annex B-4, +33 % for wind/earthquake)",,,PASS,0.973
+"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]","A7 combined stress ratio <= 1 (IS 456 Annex B-4, +33 % for wind/earthquake)",,,PASS,0.974
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A8 bearing pressure under gravity <= SBC,,,PASS,74 <= 120 kPa
 "A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",A8 bearing pressure with wind/earthquake <= 1.25 SBC,,,PASS,150 <= 150 kPa (worst column load on every column: conservative)
-"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",D foundation load = tank + water + roof live load + staging (kN),18078.7,18078.6,PASS,
+"A [1000 kL, 20 m, 12 col, M30, H/D 0.5, Z 0.24, soft soil]",D foundation load = tank + water + roof live load + staging (kN),18088.7,18088.7,PASS,
 "A [200 kL, 12 m, 6 col, M20, H/D 0.8, Z 0.1, rock soil]",A1 water held = cylinder + cone - bottom dome cap (m3),200.0,200.014,PASS,
 "A [200 kL, 12 m, 6 col, M20, H/D 0.8, Z 0.1, rock soil]",A1 water held = requested capacity (m3),200.014,200.0,PASS,
 "A [200 kL, 12 m, 6 col, M20, H/D 0.8, Z 0.1, rock soil]",A1 cone height = (R - a0) tan(angle) (m),0.832,0.832,PASS,
@@ -78,15 +78,15 @@ group,check,engine,independent,result,note
 "A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A5 convective period Tc = Cc sqrt(D/g) (s),4.41,4.408,PASS,
 "A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A5 sloshing wave = Ahc R D / 2 (m),1.316,1.316,PASS,
 "A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A5 free board >= sloshing wave (IS 1893 Part 2),,,PASS,1.35 m >= 1.316 m
-"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]","A5 base shear, tank full, SRSS of impulsive + convective (kN)",4237.2,4237.27,PASS,
-"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A6 wind moment is below the governing earthquake moment,,,PASS,wind 7799 vs earthquake 95235 kN m
-"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A7 extra axial load on worst column = 2M/(n r) (kN),2422.79,2422.728,PASS,
-"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A7 column end moment = (V/n) x storey height / 2 (kN m),635.6,635.58,PASS,
+"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]","A5 base shear, tank full, SRSS of impulsive + convective (kN)",4242.2,4242.236,PASS,
+"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A6 wind moment is below the governing earthquake moment,,,PASS,wind 7799 vs earthquake 95354 kN m
+"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A7 extra axial load on worst column = 2M/(n r) (kN),2425.83,2425.763,PASS,
+"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A7 column end moment = (V/n) x storey height / 2 (kN m),636.3,636.33,PASS,
 "A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A7 slenderness L/d <= 60 (IS 456),,,PASS,3.9
-"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]","A7 combined stress ratio <= 1 (IS 456 Annex B-4, +33 % for wind/earthquake)",,,PASS,0.997
+"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]","A7 combined stress ratio <= 1 (IS 456 Annex B-4, +33 % for wind/earthquake)",,,PASS,0.998
 "A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A8 bearing pressure under gravity <= SBC,,,PASS,107 <= 180 kPa
 "A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",A8 bearing pressure with wind/earthquake <= 1.25 SBC,,,PASS,225 <= 225 kPa (worst column load on every column: conservative)
-"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",D foundation load = tank + water + roof live load + staging (kN),26354.6,26354.6,PASS,
+"A [1500 kL, 18 m, 12 col, M35, H/D 0.4, Z 0.36, medium soil]",D foundation load = tank + water + roof live load + staging (kN),26373.1,26373.1,PASS,
 "A [100 kL, 10 m, 6 col, M25, H/D 0.7, Z 0.1, rock soil]",A1 water held = cylinder + cone - bottom dome cap (m3),100.0,100.007,PASS,
 "A [100 kL, 10 m, 6 col, M25, H/D 0.7, Z 0.1, rock soil]",A1 water held = requested capacity (m3),100.007,100.0,PASS,
 "A [100 kL, 10 m, 6 col, M25, H/D 0.7, Z 0.1, rock soil]",A1 cone height = (R - a0) tan(angle) (m),0.817,0.818,PASS,
@@ -137,3 +137,8 @@ E site and supply,point in Gangtok falls in East District district,,,PASS,East D
 E site and supply,point in Patna falls in Patna district,,,PASS,Patna
 E site and supply,population = area x district density x growth,4590,4590.445,PASS,
 E site and supply,staging = rise + residual head + friction (m),25.6,25.6,PASS,
+F circular girder vs textbook table,4 columns: moment and torsion coefficients match the table,,,PASS,K1 theta 0.2146 vs 0.2152
+F circular girder vs textbook table,5 columns: moment and torsion coefficients match the table,,,PASS,K1 theta 0.1352 vs 0.1357
+F circular girder vs textbook table,6 columns: moment and torsion coefficients match the table,,,PASS,K1 theta 0.0931 vs 0.0932
+F circular girder vs textbook table,8 columns: moment and torsion coefficients match the table,,,PASS,K1 theta 0.0519 vs 0.0518
+F circular girder vs textbook table,10 columns: moment and torsion coefficients match the table,,,PASS,K1 theta 0.0331 vs 0.0339

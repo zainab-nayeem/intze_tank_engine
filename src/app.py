@@ -12,7 +12,7 @@ ROLES (checked on the SERVER for every action, not just hidden in menus):
   client   Client / Viewer -- read-only.
 
 DEMO ACCOUNTS ONLY: the three passwords below are for demonstration and
-must be replaced (and the SECRET_KEY set) before any real deployment.
+are replaced by environment variables on a server (see DEPLOY.md).
 The project data is the same project_state.json the command-line tracker uses.
 """
 
@@ -53,14 +53,17 @@ ROLE_CAN = {
     "client": {"view"},
 }
 
-USERS = {
-    "manager": {"name": "Project Manager", "role": "manager",
-                "hash": generate_password_hash("Manager@123")},
-    "site": {"name": "Site Engineer", "role": "site",
-             "hash": generate_password_hash("Site@123")},
-    "client": {"name": "Client", "role": "client",
-               "hash": generate_password_hash("Client@123")},
-}
+# Passwords: the demo ones below, unless set on the server as environment variables
+# INTZE_PASSWORD_MANAGER, INTZE_PASSWORD_SITE, INTZE_PASSWORD_CLIENT (see DEPLOY.md).
+# The login page lists only the accounts that still use their demo password.
+DEMO_PASSWORDS = {"manager": "Manager@123", "site": "Site@123", "client": "Client@123"}
+_NAMES = {"manager": ("Project Manager", "manager"), "site": ("Site Engineer", "site"), "client": ("Client", "client")}
+USERS, DEMO_SHOWN = {}, []
+for _u, (_name, _role) in _NAMES.items():
+    _pw = os.environ.get(f"INTZE_PASSWORD_{_u.upper()}") or DEMO_PASSWORDS[_u]
+    USERS[_u] = {"name": _name, "role": _role, "hash": generate_password_hash(_pw)}
+    if _pw == DEMO_PASSWORDS[_u]:
+        DEMO_SHOWN.append((_name, _u, _pw))
 
 STAGE_LABEL = {
     "foundation": "Foundation", "staging": "Staging columns",
@@ -141,7 +144,7 @@ def login():
             session["user"] = request.form["username"].strip().lower()
             return redirect(url_for("overview"))
         flash("That username and password do not match. Check both and try again.", "error")
-    return render_template("login.html")
+    return render_template("login.html", demo=DEMO_SHOWN)
 
 
 @app.route("/logout", methods=["POST"])

@@ -26,13 +26,13 @@
     <button class="btn primary" type="submit">Sign in</button>
   </form>
 
+  {% if demo %}
   <div class="demo">
-    Demo accounts (replace before any real use)
+    Demo accounts
     <table>
-      <tr><td>Project Manager</td><td>manager · Manager@123</td></tr>
-      <tr><td>Site Engineer</td><td>site · Site@123</td></tr>
-      <tr><td>Client</td><td>client · Client@123</td></tr>
+      {% for name, user, pw in demo %}<tr><td>{{ name }}</td><td>{{ user }} · {{ pw }}</td></tr>{% endfor %}
     </table>
   </div>
+  {% endif %}
 </main>
 {% endblock %}

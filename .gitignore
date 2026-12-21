@@ -13,3 +13,7 @@ regional_plan.csv
 adaptive_log.csv
 validation_report.csv
 backup_v06/ 
+src/vb5_private.csv
+src/vb5_comparison.csv
+vb5_private.csv
+vb5_comparison.csv

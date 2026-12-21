@@ -29,7 +29,7 @@
     <h3 style="margin-bottom:14px">Assumptions used for this design</h3>
     <ul class="assump">{% for a in out.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
   </div>
-  <p class="note" style="margin-top:18px">Decision-support only. Costs are relative (illustrative), wind and seismic use simplified static methods, and several members (ring beam, cone, raft, bracing) use simplified sizing rules. A licensed structural engineer must check and sign off any design before use.</p>
+  <p class="note" style="margin-top:18px">Decision-support only. Members are sized by the working stress method (IS 3370, IS 456), wind by IS 875 Part 3 and earthquake by the IS 1893 Part 2 two-mass method; bars are not detailed and costs are relative. A licensed structural engineer must check and sign off any design before use.</p>
   <p class="noprint" style="margin-top:24px"><button class="btn primary" type="button" onclick="window.print()">Print or save as PDF</button></p>
 </section>
 <script src="{{ url_for('static', filename='tank3d.js') }}"></script>

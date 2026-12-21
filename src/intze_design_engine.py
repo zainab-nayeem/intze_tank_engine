@@ -133,6 +133,13 @@ def _design(inputs, grade, soil, free_board):
     out.ring_beam_width_mm, out.ring_beam_depth_mm = cont["mid_ring"]
     out.ring_beam_hoop_tension_kn = round(cont["T_mid"], 1)
     out.ring_beam_steel_mm2 = round(cont["As_mid"], 1)
+    out.top_ring_hoop_tension_kn = round(cont["T_top"], 1)
+    out.top_dome_thrust_kn_per_m = round(cont["N_top"], 2)
+    out.bottom_dome_thrust_kn_per_m = round(cont["N_bottom_dome"], 2)
+    out.wall_hoop_tension_kn_per_m = round(codes.UNIT_WEIGHT_WATER * H * D / 2, 2)
+    out.girder_support_moment_knm = round(cont["girder"]["M_support"], 1)
+    out.girder_midspan_moment_knm = round(cont["girder"]["M_mid"], 1)
+    out.girder_torsion_knm = round(cont["girder"]["torsion"], 1)
     out.cone_hoop_steel_mm2_per_m = round(max(cont["As_cone"], codes.min_steel_fraction(cont["cone_t"]) * cont["cone_t"] * 1000 / 2), 1)
     out.bottom_ring_girder_mm = cont["bottom_girder"]
     out.intze_cone_push_kn_per_m = round(cont["H_cone_in"], 1)

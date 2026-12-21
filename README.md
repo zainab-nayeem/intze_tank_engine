@@ -11,7 +11,8 @@ Credits, libraries and originality statement: see [THIRD_PARTY.md](THIRD_PARTY.m
 | IS code values | `src/codes.py` | Every permissible stress, factor and table used, each with the IS code it comes from |
 | Members | `src/wall_design.py`, `src/shells.py`, `src/staging_design.py`, `src/foundation_design.py` | Wall (IS 3370), domes, cone and ring beams (membrane theory), columns (IS 456 Annex B), footings or raft |
 | Wind and earthquake | `src/wind_seismic.py` | IS 875 (Part 3) wind with height factor k2; IS 1893 (Part 2) two-mass model (impulsive + convective water), tank full and empty, sloshing wave |
-| Validation | `src/validate_engine.py` | 138 checks: every main result recalculated independently (IS tables re-typed), direction-of-change checks, published optimum H/D, equilibrium, site look-up and pipe hydraulics |
+| VB5 comparison | `src/vb5_compare.py`, `src/vb5_example.csv` | Designs a tank from the original VB5 program (1998) again with the same dimensions and lists every member side by side (the VB5 numbers stay private, see the file) |
+| Validation | `src/validate_engine.py` | 143 checks: every main result recalculated independently (IS tables re-typed), direction-of-change checks, published optimum H/D, equilibrium, site look-up and pipe hydraulics |
 | ML surrogate | `src/generate_dataset.py`, `src/train_surrogate.py` | Fast predictions trained on 20,000 designs made by the engine itself (synthetic data) |
 | Optimiser | `src/optimizer.py` | NSGA-II over columns, grade **and tank shape (H/D)**; candidates are re-computed on the real engine; also one design idea per tank shape |
 | Adaptive re-optimiser | `src/adaptive_reoptimizer.py` | Re-plans when stock, budget or site limits change |
@@ -53,6 +54,9 @@ Open http://127.0.0.1:5000 . Demo accounts (change before any real use):
 python test_app.py
 ```
 Checks login, role limits, CSRF, input validation, and that no page links to an outside website.
+
+## Putting it online
+See `DEPLOY.md` (PythonAnywhere, free). Passwords for an online copy are set on the server, never in the code.
 
 ## Honest limits
 - Costs are **relative** (concrete x grade factor + steel + a per-column overhead), not rupees from a schedule of rates.
