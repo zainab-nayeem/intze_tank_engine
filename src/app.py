@@ -381,9 +381,10 @@ def design():
             results, dropped = quiet(opt.refine_with_real_engine, cands, site)
             ideas = quiet(opt.design_options, site)
             rec = quiet(ad.recommend, {"capacity_kl": vals["capacity_kl"], **{k: site[k] for k in site if k != "capacity_liters"}})
-            area = load_area()
-            area["design"] = {"values": {**vals, "seismic_soil_type": form["seismic_soil_type"]}, "tank": tank}
-            save_area(area)
+            if "start" in ROLE_CAN.get(g.user["role"], set()):    # only the manager's designs become the project's
+                area = load_area()
+                area["design"] = {"values": {**vals, "seismic_soil_type": form["seismic_soil_type"]}, "tank": tank}
+                save_area(area)
         except Exception:
             flash("The design could not be computed for these inputs. Check them and try again.", "error")
     return render_template("design.html", page="design", form=form, results=results, ideas=ideas, tank=tank,
@@ -491,7 +492,7 @@ def map_page():
 
 
 @app.route("/api/area", methods=["POST"])
-@need("view")
+@need("start")
 def api_area():
     """Save the map drawing (source, zones and their values, map position). Called by the Map page."""
     raw = request.form.get("data", "")
@@ -620,6 +621,8 @@ def area_choice():
 @app.route("/regional", methods=["GET", "POST"])
 @need("view")
 def regional():
+    if request.method == "POST" and "start" not in ROLE_CAN.get(g.user["role"], set()):
+        abort(403)                               # only the Project Manager changes the area plan
     area = load_area()
     text = area.get("zones") or DEMO_ZONES_CSV
     result = None

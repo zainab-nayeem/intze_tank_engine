@@ -47,6 +47,7 @@ for u, p in [("manager", "Manager@123"), ("site", "Site@123"), ("client", "Clien
 
 # --- design detail content and input checks
 c = client("client", "Client@123")
+mg = client("manager", "Manager@123")
 h = c.get(DETAIL).data.decode()
 check("detail shows foundation load", "Load on foundation" in h)
 check("detail lists assumptions", "Assumptions used for this design" in h)
@@ -77,13 +78,13 @@ check("point outside India is refused", "outside India" in m.get("/design?lat=51
 check("detail accepts soil type for the spectrum", c.get(DETAIL + "&seismic_soil_type=soft").status_code == 200)
 
 # --- regional planner
-r = c.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV})
+r = mg.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV})
 check("regional plans demo zones", b"Cheapest arrangement" in r.data)
 check("regional shows the supply network", b"Mains from" in r.data and b"pump head" in r.data)
 check("regional works out staging from ground levels", b"residual head" in r.data)
-r = c.post("/regional", data={"csrf": "t", "zones": "name,lat\nX,abc"})
+r = mg.post("/regional", data={"csrf": "t", "zones": "name,lat\nX,abc"})
 check("regional survives bad CSV", r.status_code == 200 and b"Could not read" in r.data)
-r = c.post("/regional", data={"csrf": "bad", "zones": A.DEMO_ZONES_CSV})
+r = mg.post("/regional", data={"csrf": "bad", "zones": A.DEMO_ZONES_CSV})
 check("regional POST needs CSRF token", r.status_code in (400, 403))
 
 # --- role limits on actions
@@ -94,7 +95,7 @@ check("signed-out POST without token is refused", client().post("/progress", dat
 
 # --- no outside links or GitHub text in any page
 map_page = c.get("/map").data
-pages = [c.get("/design").data, c.get(DETAIL).data, c.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV}).data,
+pages = [c.get("/design").data, c.get(DETAIL).data, mg.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV}).data,
          c.get("/overview").data, map_page]
 outside = set()
 for p in pages:
@@ -180,7 +181,7 @@ check("zone API needs a login", client().get("/api/zone?polygon=1 2;3 4;5 6").st
 csv_from_map = ("name,kind,lat,lon,population,polygon,ground_m,soil_type,storeys,growth_rate_pct,lpcd\n"
                 "Source,source,26.74,88.415,,,118,,,,\n"
                 "Zone A,,,,8000,26.715 88.425;26.715 88.435;26.725 88.435;26.725 88.425,124,soft clay,2,1.5,135\n")
-r = c.post("/regional", data={"csrf": "t", "zones": csv_from_map})
+r = mg.post("/regional", data={"csrf": "t", "zones": csv_from_map})
 check("zones drawn on the map plan into tanks", b"Cheapest arrangement" in r.data and b"<polygon" in r.data)
 check("each planned tank links to its design and a 3D look", b"Design this tank" in r.data and b"design/detail?" in r.data)
 h = c.get("/design?capacity_kl=750&staging_height_m=18&soil_bearing_kpa=120&wind_speed_m_s=47&seismic_zone_factor=0.24&seismic_soil_type=soft").data.decode()
@@ -204,6 +205,8 @@ check("design this tank runs the options straight away", "Designing <b>Tank 1</b
 h = m.get("/design").data.decode()
 check("design page remembers the last design", "One idea per tank shape" in h and "750" in h)
 check("client cannot start a new area", client("client", "Client@123").post("/area/new", data={"csrf": "t"}).status_code in (302, 403))
+check("a client cannot change the area plan or the map", c.post("/regional", data={"csrf": "t", "zones": A.DEMO_ZONES_CSV}).status_code == 403
+      and c.post("/api/area", data={"csrf": "t", "data": "{}"}).status_code in (302, 403))
 check("saving the map needs a login", client().post("/api/area", data={"csrf": "t", "data": "{}"}).status_code == 302)
 
 # --- the 3D viewer is the project's own small script, not a third-party library

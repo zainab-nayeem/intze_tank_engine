@@ -151,6 +151,15 @@ function TankViewer(canvas, scene) {
     draw();
   }, { passive: false });
   window.addEventListener('resize', draw);
+  // printing: a canvas does not print reliably, so a picture of the current view is printed instead
+  window.addEventListener('beforeprint', function () {
+    var img = canvas.nextElementSibling;
+    if (!img || img.className !== 'print3d') {
+      img = document.createElement('img'); img.className = 'print3d'; img.alt = 'tank drawing';
+      canvas.parentNode.insertBefore(img, canvas.nextSibling);
+    }
+    img.src = canvas.toDataURL('image/png');
+  });
 
   draw();
   canvas.addEventListener('dblclick', function () { show = !show; draw(); });     // double-click hides the measurements

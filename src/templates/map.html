@@ -18,13 +18,14 @@
       <div class="field"><button class="btn" type="button" id="go">Go</button></div>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0">
-      <button class="btn" type="button" id="m_source">Place water source</button>
-      <button class="btn" type="button" id="m_zone">Draw a zone</button>
-      <button class="btn" type="button" id="undo">Undo corner</button>
-      <button class="btn primary" type="button" id="finish">Finish zone</button>
+      <button class="btn" type="button" id="m_source" {% if 'start' not in can %}disabled{% endif %}>Place water source</button>
+      <button class="btn" type="button" id="m_zone" {% if 'start' not in can %}disabled{% endif %}>Draw a zone</button>
+      <button class="btn" type="button" id="undo" {% if 'start' not in can %}disabled{% endif %}>Undo corner</button>
+      <button class="btn primary" type="button" id="finish" {% if 'start' not in can %}disabled{% endif %}>Finish zone</button>
       <button class="btn" type="button" id="zin">+</button>
       <button class="btn" type="button" id="zout">−</button>
     </div>
+    {% if 'start' not in can %}<p class="note">You can look at the area; only the Project Manager can draw or change it.</p>{% endif %}
     <p class="note" id="hint">Drag to move the map, scroll to zoom.</p>
     <p class="note" id="pointer" style="font-variant-numeric:tabular-nums">&nbsp;</p>
     <canvas id="map" style="width:100%;height:520px;display:block;border-radius:10px;cursor:crosshair;touch-action:none"></canvas>
@@ -39,6 +40,7 @@
       <tr><td><b>name</b></td><td><b>area km²</b></td><td><b>population today</b></td><td><b>ground m</b></td><td><b>soil</b></td><td><b>storeys</b></td><td></td></tr>
     </table>
     <div id="notes"></div>
+    {% if 'start' in can %}
     <p class="note" id="planmsg" style="color:#ff9aab;margin-top:14px"></p>
     <div class="actions" style="margin-top:8px">
     <form method="post" action="{{ url_for('regional') }}" id="planform">
@@ -52,6 +54,7 @@
       <button class="btn" type="submit">Start a new area</button>
     </form>
     </div>
+    {% endif %}
   </div>
 </section>
 
@@ -63,6 +66,7 @@
   var src = null;         // {name, lat, lon, ground}
   var hint = document.getElementById('hint');
   var SAVED = {{ saved|tojson }};
+  var READONLY = {{ 'false' if 'start' in can else 'true' }};
   var sv = SAVED.view || {};
   var map = MapDraw(document.getElementById('map'), { lat: sv.lat || 26.72, lon: sv.lon || 88.43, zoom: sv.zoom || 13, onChange: changed,
     onPointer: function (la, lo, z) { document.getElementById('pointer').textContent =
@@ -91,13 +95,23 @@
       r.note = (j.census.note || '') + ' Seismic zone ' + j.site.zone + ', wind ' + j.site.wind + ' m/s (' + j.site.note + ')' +
                (j.site.warning ? ' ' + j.site.warning : '');
       render();
-      return fetchElevations([[j.lat, j.lon]]).then(function (e) { r.ground = Math.round(e[0] * 10) / 10; render(); });
+      // ground level: the middle value of the zone's centre and its corners, so one point on a
+      // slope or in a stream bed does not decide it (90 m terrain model)
+      var pts = [[j.lat, j.lon]].concat(zn.points.slice(0, 9));
+      return fetchElevations(pts).then(function (e) {
+        var v = e.slice().sort(function (a, b) { return a - b; }), mid = v[Math.floor(v.length / 2)];
+        r.ground = Math.round(mid * 10) / 10;
+        r.note = (r.note || '') + ' Ground level ' + r.ground + ' m: middle of ' + v.length + ' points (centre and corners), which ranged ' +
+                 Math.round(v[0]) + ' to ' + Math.round(v[v.length - 1]) + ' m.';
+        render();
+      });
     }).catch(function () { r.note = (r.note || '') + ' Ground level could not be fetched: type it.'; render(); });
   }
 
   // ---- saved on the server, so the drawing is still here after leaving the page
   var saveTimer = null;
   function save() {
+    if (READONLY) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       var fd = new FormData();
@@ -110,15 +124,16 @@
   if (SAVED.source) { src = SAVED.source; map.setSource(src); }
   if (rows.length || src) { render(); say('Your saved area is loaded. Add zones, change values, or plan the tanks.'); }
 
-  function cell(v, key, i, w) { return '<input data-i="' + i + '" data-k="' + key + '" value="' + v + '" style="width:' + w + 'px">'; }
+  function cell(v, key, i, w) { return '<input data-i="' + i + '" data-k="' + key + '" value="' + v + '" style="width:' + w + 'px"' + (READONLY ? ' disabled' : '') + '>'; }
   function render() {
     var t = document.getElementById('tbl'), html = t.rows[0].outerHTML;
     if (src) html += '<tr><td>' + cell(src.name, 'name', -1, 120) + ' (source)</td><td></td><td></td><td>' + cell(src.ground, 'ground', -1, 70) + '</td><td></td><td></td><td></td></tr>';
     rows.forEach(function (r, i) {
-      var soil = '<select data-i="' + i + '" data-k="soil">' + SOILS.map(function (s) { return '<option' + (s === r.soil ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>';
-      var st = '<select data-i="' + i + '" data-k="storeys">' + [1, 2, 3].map(function (n) { return '<option' + (n == r.storeys ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>';
+      var dis = READONLY ? ' disabled' : '';
+      var soil = '<select data-i="' + i + '" data-k="soil"' + dis + '>' + SOILS.map(function (s) { return '<option' + (s === r.soil ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>';
+      var st = '<select data-i="' + i + '" data-k="storeys"' + dis + '>' + [1, 2, 3].map(function (n) { return '<option' + (n == r.storeys ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>';
       html += '<tr><td>' + cell(r.name, 'name', i, 110) + '</td><td>' + (r.area === '' ? '' : (+r.area).toFixed(2)) + '</td><td>' + cell(r.pop, 'pop', i, 90) + '</td><td>' +
-              cell(r.ground, 'ground', i, 70) + '</td><td>' + soil + '</td><td>' + st + '</td><td><button class="btn" type="button" data-del="' + i + '">remove</button></td></tr>';
+              cell(r.ground, 'ground', i, 70) + '</td><td>' + soil + '</td><td>' + st + '</td><td><button class="btn" type="button" data-del="' + i + '"' + dis + '>remove</button></td></tr>';
     });
     t.innerHTML = html;
     save();
@@ -189,7 +204,7 @@
   document.getElementById('search').onclick = search;
   document.getElementById('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
-  document.getElementById('planform').addEventListener('submit', function (e) {
+  if (!READONLY) document.getElementById('planform').addEventListener('submit', function (e) {
     if (!rows.length) { e.preventDefault(); warn('Draw at least one zone first.'); return; }
     var bad = rows.filter(function (r) { return !r.pop || r.ground === ''; });
     if (bad.length) { e.preventDefault(); warn('Fill the population and ground level of ' + bad.map(function (r) { return r.name; }).join(', ') + ' (in the table below the map).'); return; }

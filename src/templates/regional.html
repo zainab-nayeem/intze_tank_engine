@@ -6,7 +6,7 @@
   <p class="sub">The planner forecasts each zone's demand, sizes storage at one third of a day's demand, tries every way of grouping the zones into tanks, works out the staging height each tank needs from the ground levels, designs each tank with the real engine, and joins the tanks to the source with the shortest pipe network. It then picks the cheapest arrangement.</p>
   {% if demo %}<div class="flash">These are demonstration zones, not a real place. Draw your own area on the <a href="{{ url_for('map_page') }}">Map</a>, or type zones in the text box below.</div>
   {% elif from_map %}<p class="note">Zones from your <a href="{{ url_for('map_page') }}">Map</a>. To change a zone, change it there; the plan is redone when you press Plan the tanks.</p>{% endif %}
-  {% if not result %}{% include "_zones_form.html" %}{% endif %}
+  {% if not result and 'start' in can %}{% include "_zones_form.html" %}{% endif %}
 </section>
 
 {% if result %}
@@ -108,10 +108,12 @@
   </div>
 </section>
 
+{% if 'start' in can %}
 <section style="margin-top:32px">
   <details class="more"><summary>Change the zones as text (without the map)</summary>
   {% include "_zones_form.html" %}
   </details>
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}

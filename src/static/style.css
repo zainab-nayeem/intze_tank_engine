@@ -200,4 +200,7 @@ textarea { width: 100%; background: transparent; border: 1px solid var(--line); 
 .plot3d { width: 100%; height: 640px; min-height: 640px; background: #fff; border-radius: 14px; overflow: hidden; }
 .plot2d { width: 100%; height: 700px; min-height: 700px; background: #fff; border-radius: 14px; overflow: hidden; }
 .plot-fallback { color: #444; padding: 24px; }
-@media print { .plot3d, .plot2d { display: none; } }
+@media print { .plot3d, .plot2d { display: none; } .steps { display: none !important; }
+  h2, h3 { break-after: avoid; } .card, tr { break-inside: avoid; } }
+img.print3d { display: none; }
+@media print { img.print3d { display: block; width: 100%; max-height: 520px; object-fit: contain; } }

@@ -2,7 +2,7 @@
 {% block title %}Design · Intze Tank Platform{% endblock %}
 {% block content %}
 {% if tank %}
-<div class="flash ok" role="status">Designing <b>Tank {{ tank.no }}</b> of your area plan{% if tank.serves %} (serves {{ tank.serves }}){% endif %}. The site values below come from the plan. Pick an option and open <b>Details and 3D</b>; from there you can start construction with it.</div>
+<div class="flash ok" role="status">Designing <b>Tank {{ tank.no }}</b> of your area plan{% if tank.serves %} (serves {{ tank.serves }}){% endif %}. The site values below come from the plan. Pick an option and open <b>Details and 3D</b>{% if 'start' in can %}; from there you can start construction with it{% endif %}.</div>
 {% endif %}
 {% set place_sec %}
 <section>

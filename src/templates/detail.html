@@ -31,7 +31,7 @@
   {% if slender %}<div class="alert"><b>Not valid as shown.</b> {{ slender[0] }}</div>{% endif %}
   {% for w in out.warnings if 'NOT valid' not in w %}<div class="alert"><b>Note.</b> {{ w }}</div>{% endfor %}
 
-  <div class="card noprint" style="padding:8px">
+  <div class="card" style="padding:8px">
     <canvas id="tank3d" class="plot3d" role="img" aria-label="3D model of the tank"></canvas>
   </div>
   <p class="note noprint">Drag to rotate, scroll to zoom, double-click to hide or show the measurements. Drawn to scale from the design: columns stand on the bottom ring circle; bracing beams shown as lines.</p>
