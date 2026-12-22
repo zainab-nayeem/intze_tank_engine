@@ -23,6 +23,12 @@ import math
 
 # --------------------------------------------------------------------------- materials
 CONCRETE_GRADES = [20, 25, 30, 35, 40]           # M20 ... M40 (characteristic cube strength, N/mm2)
+# IS 3370 (Part 1):2009, Table 1: reinforced concrete that holds water must be at least M30
+# (M20 was allowed by the 1965 code, as in older designs). The platform uses one grade for the
+# whole structure, so only M30 and above are offered as options; M20 / M25 can still be checked
+# by hand for comparison with older designs.
+MIN_GRADE_LIQUID_RETAINING = 30
+ALLOWED_GRADES = [g for g in CONCRETE_GRADES if g >= MIN_GRADE_LIQUID_RETAINING]
 
 # Permissible stresses in concrete, N/mm2 -- IS 456:2000, Annex B, Table 21
 SIGMA_CBC = {20: 7.0, 25: 8.5, 30: 10.0, 35: 11.5, 40: 13.0}   # compression in bending

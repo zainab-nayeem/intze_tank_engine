@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Design · Intze Tank Platform{% endblock %}
 {% block content %}
+{% if tank %}
+<div class="flash ok" role="status">Designing <b>Tank {{ tank.no }}</b> of your area plan{% if tank.serves %} (serves {{ tank.serves }}){% endif %}. The site values below come from the plan. Pick an option and open <b>Details and 3D</b>; from there you can start construction with it.</div>
+{% endif %}
+{% set place_sec %}
 <section>
   <h2>Fill the site values from the place</h2>
   <p class="sub">Pick a town (or type latitude and longitude) and the soil type; the wind speed and seismic zone come from the IS 875 and IS 1893 town lists and the soil bearing is a typical value for that soil, to be confirmed by a soil test. Give ground levels to work out the staging height the water pressure needs. Everything filled in can still be changed below.</p>
@@ -27,10 +31,11 @@
   </form>
   {% for n in place_notes %}<p class="note">{{ n }}</p>{% endfor %}
 </section>
-
+{% endset %}
+{% set design_sec %}
 <section>
-  <h2>Design</h2>
-  <p class="sub">Enter the site and the optimiser returns the best trade-offs between cost and load on each staging column. Every design shown has been re-computed on the real design engine. Costs are relative and illustrative, wind follows IS 875 (Part 3) and earthquake the IS 1893 (Part 2) two-mass method.</p>
+  <h2>{% if results %}Change the site values{% else %}Design{% endif %}</h2>
+  <p class="sub">{% if results %}Change any value and press Find designs to get new options. {% endif %}Enter the site and the optimiser returns the best trade-offs between cost and load on each staging column. Every design shown has been re-computed on the real design engine. Costs use the prices on the Site desk (default rates until you change them), wind follows IS 875 (Part 3) and earthquake the IS 1893 (Part 2) two-mass method.</p>
   <form class="card" method="post" action="{{ url_for('design') }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <input type="hidden" name="seismic_soil_type" value="{{ form.seismic_soil_type }}">
@@ -51,11 +56,13 @@
     <button class="btn primary" type="submit">Find designs</button>
   </form>
 </section>
-
+{% endset %}
+{% set check_sec %}
 <section>
   <h2>Check one design</h2>
   <p class="sub">Already have a number of columns, a grade and a tank shape in mind? Choose them here to see the full design with the same site values as above, a 3D view and a printable summary.</p>
   <form class="card" method="get" action="{{ url_for('design_detail') }}">
+    {% if tank %}<input type="hidden" name="tank" value="{{ tank.no }}">{% endif %}
     <input type="hidden" name="capacity_kl" value="{{ form.capacity_kl }}">
     <input type="hidden" name="staging_height_m" value="{{ form.staging_height_m }}">
     <input type="hidden" name="soil_bearing_kpa" value="{{ form.soil_bearing_kpa }}">
@@ -66,25 +73,34 @@
       <div class="field"><label for="num_columns">Columns</label>
         <select id="num_columns" name="num_columns">{% for n in (6, 8, 10, 12) %}<option value="{{ n }}" {% if n == 10 %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
       <div class="field"><label for="grade">Concrete grade</label>
-        <select id="grade" name="grade">{% for g in (20, 25, 30, 35, 40) %}<option value="{{ g }}" {% if g == 25 %}selected{% endif %}>M{{ g }}</option>{% endfor %}</select></div>
+        <select id="grade" name="grade">{% for g in (20, 25, 30, 35, 40) %}<option value="{{ g }}" {% if g == 30 %}selected{% endif %}>M{{ g }}{% if g < 30 %} (below IS 3370:2009 minimum, for comparison only){% endif %}</option>{% endfor %}</select></div>
       <div class="field"><label for="hd_ratio">Tank shape H/D</label>
         <select id="hd_ratio" name="hd_ratio">{% for h in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0) %}<option value="{{ h }}" {% if h == 0.5 %}selected{% endif %}>{{ h }}{% if h == 0.3 %} (short, wide){% elif h == 1.0 %} (tall, narrow){% endif %}</option>{% endfor %}</select></div>
     </div>
     <button class="btn" type="submit">Show this design</button>
   </form>
 </section>
-
+{% endset %}
+{% if results %}
 {% if results %}
 <section>
+  {% if rec %}
+  <div class="card" style="margin-bottom:22px;border-color:var(--accent)">
+    <h3 style="margin-bottom:6px">Recommended: {{ rec.pick.num_columns }} columns, M{{ rec.pick.grade }}, H/D {{ rec.pick.hd_ratio }} <em>{{ rec.pick.cost|rs }}</em></h3>
+    <p class="note">All {{ rec.tried }} designs that pass every check (6–12 columns, M30–M40, H/D 0.3–1.0) were compared. {{ rec.why }}</p>
+    <div class="actions" style="margin-bottom:0"><a class="btn primary" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, seismic_soil_type=form.seismic_soil_type, num_columns=rec.pick.num_columns, grade=rec.pick.grade, hd_ratio=rec.pick.hd_ratio, tank=tank.no if tank else None) }}">Details and 3D of the recommended design</a></div>
+  </div>
+  {% endif %}
   <h2>Options</h2>
+  <p class="note" style="margin-bottom:6px">{{ form.capacity_kl }} kL on {{ form.staging_height_m }} m staging · wind {{ form.wind_speed_m_s }} m/s · seismic factor {{ form.seismic_zone_factor }} · soil {{ form.soil_bearing_kpa }} kPa</p>
   <p class="sub">Cheapest first. More columns lower the load on each column but cost more; a higher grade lowers it a little more; the tank shape (H/D) changes how wide and tall the tank is. There is no single best answer, so the engineer chooses.{% if dropped %} {{ dropped }} candidate{{ 's' if dropped > 1 }} removed because the real engine showed {{ 'it was' if dropped == 1 else 'they were' }} beaten by another.{% endif %}</p>
   {% for r in results %}
   <div class="card opt">
     <div>
       <h3>{{ r.num_columns }} columns, M{{ r.concrete_grade_mpa }}, H/D {{ r.hd_ratio }}</h3>
-      <p>Relative cost {{ '%.1f'|format(r.real_cost) }} · extra axial load {{ '%.0f'|format(r.real_extra_axial_kn) }} kN per column · column diameter {{ '%.0f'|format(r.real_column_dia_mm) }} mm · tank diameter {{ '%.2f'|format(r.real_diameter_m) }} m</p>
+      <p>Cost {{ r.real_cost|rs }} · extra axial load {{ '%.0f'|format(r.real_extra_axial_kn) }} kN per column · column diameter {{ '%.0f'|format(r.real_column_dia_mm) }} mm · tank diameter {{ '%.2f'|format(r.real_diameter_m) }} m</p>
     </div>
-    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, seismic_soil_type=form.seismic_soil_type, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
+    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, seismic_soil_type=form.seismic_soil_type, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio, tank=tank.no if tank else None) }}">Details and 3D</a>
   </div>
   {% endfor %}
 </section>
@@ -97,11 +113,19 @@
   <div class="card opt">
     <div>
       <h3>H/D {{ r.hd_ratio }}: {{ '%.2f'|format(r.real_diameter_m) }} m wide × {{ '%.2f'|format(r.wall_height_m) }} m tall</h3>
-      <p>{{ r.num_columns }} columns of {{ '%.0f'|format(r.real_column_dia_mm) }} mm, M{{ r.concrete_grade_mpa }} · concrete {{ '%.0f'|format(r.concrete_m3) }} m³ · steel {{ '%.1f'|format(r.steel_kg / 1000) }} t · relative cost {{ '%.1f'|format(r.real_cost) }}</p>
+      <p>{{ r.num_columns }} columns of {{ '%.0f'|format(r.real_column_dia_mm) }} mm, M{{ r.concrete_grade_mpa }} · concrete {{ '%.0f'|format(r.concrete_m3) }} m³ · steel {{ '%.1f'|format(r.steel_kg / 1000) }} t · cost {{ r.real_cost|rs }}</p>
     </div>
-    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, seismic_soil_type=form.seismic_soil_type, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio) }}">Details and 3D</a>
+    <a class="btn" href="{{ url_for('design_detail', capacity_kl=form.capacity_kl, staging_height_m=form.staging_height_m, soil_bearing_kpa=form.soil_bearing_kpa, wind_speed_m_s=form.wind_speed_m_s, seismic_zone_factor=form.seismic_zone_factor, seismic_soil_type=form.seismic_soil_type, num_columns=r.num_columns, grade=r.concrete_grade_mpa|int, hd_ratio=r.hd_ratio, tank=tank.no if tank else None) }}">Details and 3D</a>
   </div>
   {% endfor %}
 </section>
+{% endif %}
+{{ design_sec }}
+{{ check_sec }}
+<section><details class="more"><summary>Fill the site values from a town or coordinates</summary>{{ place_sec }}</details></section>
+{% else %}
+{{ place_sec }}
+{{ design_sec }}
+{{ check_sec }}
 {% endif %}
 {% endblock %}

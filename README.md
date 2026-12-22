@@ -40,7 +40,7 @@ Open http://127.0.0.1:5000 . Demo accounts (change before any real use):
 | User | Password | Role | Can |
 |---|---|---|---|
 | manager | Manager@123 | Manager | everything, including accepting a design |
-| site | Site@123 | Site engineer | log progress, stock and site data |
+| site | Site@123 | Site engineer | daily site report (what is built), concrete in store, bar substitution |
 | client | Client@123 | Client | view only |
 
 ## Pages
@@ -60,7 +60,10 @@ Checks login, role limits, CSRF, input validation, and that no page links to an 
 See `DEPLOY.md` (PythonAnywhere, free). Passwords for an online copy are set on the server, never in the code.
 
 ## Honest limits
-- Costs are **relative** (concrete x grade factor + steel + a per-column overhead), not rupees from a schedule of rates.
+- Costs are in rupees from the rates on the Site desk (concrete per m³ by grade, steel per kg, an allowance per column).
+  The default rates are typical figures, not a schedule of rates: enter the district's current SOR rates.
+- Only M30 and above are offered (IS 3370 Part 1:2009, Table 1). One grade is used for the whole structure, so the
+  staging and foundation are not given a cheaper grade than the tank.
 - Members are sized by the working stress method; bar sizes, spacing, laps and crack widths are not detailed.
 - Earthquake uses the IS 1893 (Part 2) two-mass model with the Intze shape replaced by a cylinder of the same diameter and
   volume (as the code allows); the staging stiffness treats the bracing as rigid.
@@ -69,5 +72,5 @@ See `DEPLOY.md` (PythonAnywhere, free). Passwords for an online copy are set on 
 - Population from the map is the Census 2011 DISTRICT average density grown to 2026; dense town centres are higher, so
   type the real figure when known. Ground levels come from a 90 m terrain model (Open-Meteo) when online, typed otherwise.
   Site values from the town lists must be checked against the code maps for sites far from a listed town.
-- Not yet compared with a real project designed with the original VB5 program. Decision-support only: a licensed
+- Compared with one 1998 design made with the original VB5 program (kept private). Decision-support only: a licensed
   structural engineer must check and sign off any design.

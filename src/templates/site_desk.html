@@ -4,23 +4,32 @@
 <section>
   <h2>Site desk</h2>
   <p class="sub">Record what happened on site today. Changes here feed the advice straight away.</p>
-  <div class="grid g2">
-    <form class="card" method="post" action="{{ url_for('post_progress') }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <h3 style="margin-bottom:20px">Log progress</h3>
-      <div class="field">
-        <label for="stage">Stage</label>
-        <select id="stage" name="stage">
-          {% for s in weights %}<option value="{{ s }}">{{ STAGE_LABEL[s] }} (now {{ '%.0f'|format(st.progress[s]) }}%)</option>{% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label for="percent">Completed so far (%)</label>
-        <input id="percent" name="percent" type="number" min="0" max="100" step="1" required>
-      </div>
-      <button class="btn primary" type="submit">Save progress</button>
-    </form>
+  <form class="card" method="post" action="{{ url_for('post_site_report') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <h3 style="margin-bottom:6px">Today on site</h3>
+    <p class="note" style="margin-bottom:18px">Write down what is physically done, as in the daily progress report. Change only what moved today; the rest is kept. The percentages, the 3D view and the concrete left in store are worked out from this.</p>
+    <div class="row">
+      <div class="field"><label for="foundation_m3">Foundation: concrete poured so far (m³ of {{ measures.foundation_m3 }})</label>
+        <input id="foundation_m3" name="foundation_m3" type="number" min="0" max="{{ measures.foundation_m3 }}" step="any" value="{{ rep.foundation_m3 }}"></div>
+      <div class="field"><label for="storeys_done">Columns and bracing: storeys cast (of {{ measures.storeys }})</label>
+        <select id="storeys_done" name="storeys_done">{% for k in range(measures.storeys + 1) %}<option value="{{ k }}" {% if rep.storeys_done == k %}selected{% endif %}>{{ k }}{% if k == 0 %} (not started){% elif k == measures.storeys %} (up to the tank){% endif %}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Tank bottom: finished</label>
+        <div style="display:flex;flex-direction:column;gap:6px">{% for k, lab, w in part_items.container_bottom %}<label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="done" value="{{ k }}" {% if k in rep.done %}checked{% endif %}> {{ lab }}</label>{% endfor %}</div></div>
+      <div class="field"><label for="wall_m">Cylindrical wall: cast up to (m of {{ measures.wall_m }})</label>
+        <input id="wall_m" name="wall_m" type="number" min="0" max="{{ measures.wall_m }}" step="any" value="{{ rep.wall_m }}"></div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Roof: finished</label>
+        <div style="display:flex;flex-direction:column;gap:6px">{% for k, lab, w in part_items.top_dome %}<label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="done" value="{{ k }}" {% if k in rep.done %}checked{% endif %}> {{ lab }}</label>{% endfor %}</div></div>
+      <div class="field"><label>Finishing: done</label>
+        <div style="display:flex;flex-direction:column;gap:6px">{% for k, lab, w in part_items.finishing %}<label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="done" value="{{ k }}" {% if k in rep.done %}checked{% endif %}> {{ lab }}</label>{% endfor %}</div></div>
+    </div>
+    <button class="btn primary" type="submit">Save today's report</button>
+  </form>
 
+  <div class="grid g2" style="margin-top:16px">
     <form class="card" method="post" action="{{ url_for('post_stock') }}">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <h3 style="margin-bottom:20px">Concrete in store</h3>
@@ -31,7 +40,7 @@
         </select>
       </div>
       <div class="field">
-        <label for="m3">Available (m³) — leave empty for unlimited</label>
+        <label for="m3">Available (m³) — leave empty for unlimited. It goes down by itself as work is reported.</label>
         <input id="m3" name="m3" type="number" min="0" step="0.5">
       </div>
       <button class="btn primary" type="submit">Save stock</button>
@@ -63,6 +72,28 @@
 </section>
 
 <section>
+  <h2>Prices</h2>
+  <p class="sub">Today's local rates. When a rate changes, type the new one and save: every cost, the Advice options and the area plan are re-worked with it. Nothing else needs entering again.</p>
+  {% if 'site_data' in can %}
+  <form class="card" method="post" action="{{ url_for('post_prices') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="grid g3">
+      {% for k, lab in price_labels.items() %}<div class="field"><label for="p_{{ k }}">{{ lab }}</label>
+        <input id="p_{{ k }}" name="{{ k }}" type="number" min="1" step="any" value="{{ '%.0f'|format(prices[k]) if prices[k] >= 10 else prices[k] }}"></div>{% endfor %}
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn primary" type="submit">Save prices</button>
+      <button class="btn" type="submit" name="reset" value="1">Back to the default rates</button>
+    </div>
+    <p class="note" style="margin-top:10px">Default rates are typical figures for placed concrete and fixed steel, not a schedule of rates; put in your district's current SOR rates.</p>
+  </form>
+  {% else %}
+  <div class="card"><table class="kv">{% for k, lab in price_labels.items() %}<tr><td>{{ lab }}</td><td>₹{{ '{:,.0f}'.format(prices[k]) }}</td></tr>{% endfor %}</table>
+  <p class="note" style="margin-top:8px">Only the Project Manager can change prices.</p></div>
+  {% endif %}
+</section>
+
+<section>
   <h2>Site data and limits</h2>
   {% if 'site_data' in can %}
   <p class="sub">Changing these re-runs the design checks. Staging height cannot change once columns are being cast.</p>
@@ -83,8 +114,8 @@
     <div class="row">
       <div class="field"><label for="capacity_liters">Capacity (litres)</label>
         <input id="capacity_liters" name="capacity_liters" type="number" step="1000" value="{{ '%.0f'|format(st.site.capacity_liters) }}"></div>
-      <div class="field"><label for="max_cost">Cost cap — leave empty for none</label>
-        <input id="max_cost" name="max_cost" type="number" step="1" value="{{ st.max_cost if st.max_cost else '' }}"></div>
+      <div class="field"><label for="max_cost">Cost cap to finish (₹) — leave empty for none</label>
+        <input id="max_cost" name="max_cost" type="number" step="1" value="{{ '%.0f'|format(st.max_cost) if st.max_cost else '' }}"></div>
     </div>
     <button class="btn primary" type="submit">Save site data</button>
   </form>

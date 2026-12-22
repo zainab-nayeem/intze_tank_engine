@@ -94,9 +94,17 @@ def box(cx, cy, side, z_bottom, z_top):
     return polys
 
 
-def build_scene(inputs, out):
+GHOST = "#b8c4d0"          # not built yet: faint outline
+WORKING = "#e3a33b"        # being built now
+GHOST_LINE = "rgba(150,160,175,0.35)"
+
+
+def build_scene(inputs, out, progress=None, done=None):
     """Everything needed to draw one design. Returns a plain dict that can be
-    turned into JSON for the browser."""
+    turned into JSON for the browser.
+    progress (optional): % complete of each construction stage, as kept by the construction
+    tracker. Then built parts are drawn solid, parts being built in amber (columns and the wall
+    up to the height reached), and parts not yet built as a faint ghost."""
     D = out.internal_diameter_m
     R = D / 2
     h_s = inputs.staging_height_m
@@ -115,9 +123,28 @@ def build_scene(inputs, out):
 
     parts = []
 
-    def add(name, color, alpha, polys, info):
+    def raw_add(name, color, alpha, polys, info):
         parts.append({"name": name, "color": color, "alpha": alpha, "info": info,
                       "polys": [[[round(c, 3) for c in p] for p in poly] for poly in polys]})
+
+    STAGE_OF = {"Isolated footings": "foundation", "Raft foundation": "foundation",
+                "Bottom ring girder": "container_bottom", "Bottom dome": "container_bottom",
+                "Conical wall": "container_bottom", "Ring beam": "container_bottom",
+                "Top dome": "top_dome"}
+
+    def pct(stage):
+        return 100.0 if progress is None else float(progress.get(stage, 0))
+
+    def add(name, color, alpha, polys, info):
+        stage = STAGE_OF.get(name)
+        if progress is None or stage is None:
+            raw_add(name, color, alpha, polys, info)
+        elif pct(stage) >= 100 or name in (done or ()):
+            raw_add(name, color, alpha, polys, info + " · built")
+        elif pct(stage) > 0:
+            raw_add(name, WORKING, 0.85, polys, info + f" · being built ({pct(stage):.0f} %)")
+        else:
+            raw_add(name, GHOST, 0.12, polys, info + " · not built yet")
 
     # Foundation
     if out.foundation_type == "isolated_footings":
@@ -135,12 +162,22 @@ def build_scene(inputs, out):
         add("Raft foundation", GROUND, 1.0, revolve([(r_in, 0.0), (r_out, 0.0)]) + revolve([(r_out, 0.0), (r_out, -0.5)]),
             f"Raft, {out.foundation_size_m:.2f} m")
 
-    # Staging columns, on the bottom ring circle
-    polys = []
+    # Staging columns, on the bottom ring circle (with progress: cast up to the height reached)
+    h_built = h_s * min(pct("staging"), 100) / 100
+    built, ghost = [], []
     for k in range(n):
         a = 2 * math.pi * k / n
-        polys += column(r_b * math.cos(a), r_b * math.sin(a), col_r, 0.0, h_s)
-    add("Staging columns", CONCRETE_DARK, 1.0, polys, f"{n} columns, diameter {out.staging_column_diameter_mm:.0f} mm")
+        x, y = r_b * math.cos(a), r_b * math.sin(a)
+        if h_built > 0:
+            built += column(x, y, col_r, 0.0, h_built)
+        if h_built < h_s:
+            ghost += column(x, y, col_r, h_built, h_s)
+    info = f"{n} columns, diameter {out.staging_column_diameter_mm:.0f} mm"
+    if built:
+        raw_add("Staging columns", CONCRETE_DARK if h_built >= h_s else WORKING, 1.0 if h_built >= h_s else 0.9, built,
+                info + ("" if progress is None else f" · cast to {h_built:.1f} m of {h_s:.1f} m"))
+    if ghost:
+        raw_add("Staging columns (not cast yet)", GHOST, 0.12, ghost, info + " · not cast yet")
 
     # Bottom dome, cone, ring beam, wall, top dome
     add("Bottom ring girder", CONCRETE_DARK, 1.0, revolve([(r_b - g_w / 2, h_s), (r_b + g_w / 2, h_s)])
@@ -153,10 +190,18 @@ def build_scene(inputs, out):
     depth = out.ring_beam_depth_mm / 1000
     add("Ring beam", CONCRETE_DARK, 1.0, revolve([(R + 0.15, z0 - depth), (R + 0.15, z0)]),
         f"{out.ring_beam_width_mm:.0f} x {out.ring_beam_depth_mm:.0f} mm")
-    add("Water", WATER, 0.35, revolve([(r_b, z_cone_bottom), (R * 0.99, z0), (R * 0.99, z0 + water_h)])
-        + revolve([(0, z0 + water_h), (R * 0.99, z0 + water_h)]), f"water depth in cylinder {water_h:.2f} m")
-    add("Cylindrical wall", CONCRETE, 0.45, revolve([(R, z0), (R, z_top)]),
-        f"thickness {out.cylindrical_wall_thickness_mm:.0f} mm, hoop steel {out.cylindrical_wall_hoop_steel_mm2_per_m:.0f} mm2/m")
+    if progress is None or all(float(v) >= 100 for v in progress.values()):     # water only in a finished tank
+        raw_add("Water", WATER, 0.35, revolve([(r_b, z_cone_bottom), (R * 0.99, z0), (R * 0.99, z0 + water_h)])
+                + revolve([(0, z0 + water_h), (R * 0.99, z0 + water_h)]), f"water depth in cylinder {water_h:.2f} m")
+    wall_info = (f"thickness {out.cylindrical_wall_thickness_mm:.0f} mm, hoop steel "
+                 f"{out.cylindrical_wall_hoop_steel_mm2_per_m:.0f} mm2/m")
+    z_wall = z0 + wall_h * min(pct("wall"), 100) / 100
+    if z_wall > z0:
+        wall_done = z_wall >= z_top - 1e-9
+        raw_add("Cylindrical wall", CONCRETE if wall_done else WORKING, 0.45 if wall_done else 0.85, revolve([(R, z0), (R, z_wall)]),
+                wall_info + ("" if progress is None else f" · cast to {z_wall - z0:.1f} m of {wall_h:.1f} m"))
+    if z_wall < z_top:
+        raw_add("Cylindrical wall (not cast yet)", GHOST, 0.12, revolve([(R, z_wall), (R, z_top)]), wall_info + " · not cast yet")
     add("Top dome", CONCRETE, 1.0, revolve(dome_outline(R, out.top_dome_rise_m, z_top, upward=True)),
         f"thickness {out.top_dome_thickness_mm:.0f} mm")
 
@@ -166,7 +211,28 @@ def build_scene(inputs, out):
     for t in range(1, tiers + 1):
         z = h_s * t / tiers
         pts = [(r_b * math.cos(2 * math.pi * k / n), r_b * math.sin(2 * math.pi * k / n), z) for k in range(n + 1)]
-        lines.append({"name": f"Bracing tier {t}", "color": LINE, "pts": [[round(c, 3) for c in p] for p in pts]})
+        lines.append({"name": f"Bracing tier {t}", "color": LINE if z <= h_built + 1e-9 else GHOST_LINE,
+                      "pts": [[round(c, 3) for c in p] for p in pts]})
 
-    return {"parts": parts, "lines": lines, "height": round(z_top + out.top_dome_rise_m, 2),
-            "radius": round(R + 1.0, 2)}
+    # Measurements drawn on the 3D view. Vertical ones stand at a sideways offset r from the axis
+    # (the viewer keeps them facing the screen); "dia" is a horizontal line across the tank.
+    z_roof = z_top + out.top_dome_rise_m
+    off = R + 0.9
+    if out.foundation_type == "isolated_footings":
+        found = f"{n} footings {out.foundation_size_m:.2f} m square, {out.foundation_depth_mm:.0f} mm deep"
+    else:
+        found = f"raft {out.foundation_size_m:.2f} m wide, {out.foundation_depth_mm:.0f} mm deep"
+    dims = [
+        {"dia": round(z_top, 2), "r": round(R, 2), "text": f"inside diameter {D:.2f} m"},
+        {"z": [round(z0, 2), round(z_top, 2)], "r": round(off, 2), "text": f"wall {wall_h:.2f} m"},
+        {"z": [round(z_cone_bottom, 2), round(z0, 2)], "r": round(off, 2), "text": f"cone {cone_height:.2f} m"},
+        {"z": [0.0, round(h_s, 2)], "r": round(-off, 2), "text": f"staging {h_s:.1f} m"},
+        {"z": [0.0, round(z_roof, 2)], "r": round(-(off + 2.2), 2), "text": f"total {z_roof:.1f} m"},
+    ]
+    labels = [
+        {"r": round(r_b, 2), "z": round(h_s * 0.45, 2),
+         "text": f"{n} columns Ø{out.staging_column_diameter_mm:.0f} mm on a {2 * r_b:.2f} m circle, {tiers} storeys"},
+        {"r": round(r_b, 2), "z": -0.5, "text": found},
+    ]
+    return {"parts": parts, "lines": lines, "height": round(z_roof, 2),
+            "radius": round(R + 3.2, 2), "dims": dims, "labels": labels}

@@ -25,6 +25,7 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "LOKY
 
 import io
 import json
+import time
 import math
 import os
 import secrets
@@ -47,6 +48,8 @@ from location_input import polygon_area_km2
 from map_svg import regional_svg
 from tank_geometry import build_scene
 from cost_model import total_relative_cost
+import cost_model as cm
+import area_design as ad
 from intze_design_engine import design_intze_tank
 from models import DesignInputs
 
@@ -72,11 +75,7 @@ for _u, (_name, _role) in _NAMES.items():
     if _pw == DEMO_PASSWORDS[_u]:
         DEMO_SHOWN.append((_name, _u, _pw))
 
-STAGE_LABEL = {
-    "foundation": "Foundation", "staging": "Staging columns",
-    "container_bottom": "Container bottom", "wall": "Cylindrical wall",
-    "top_dome": "Top dome", "finishing": "Finishing",
-}
+STAGE_LABEL = ct.STAGE_NAMES
 
 
 # ------------------------------------------------------------ helpers
@@ -114,6 +113,59 @@ def load_user():
 def inject():
     can = ROLE_CAN.get(g.user["role"], set()) if g.user else set()
     return {"user": g.user, "can": can, "role_label": ROLE_LABEL}
+
+
+# ------------------------------------------------------------ the project's area, plan and chosen design
+# Saved on the server so nothing is lost when moving between pages:
+#   map      the drawn source and zones (with their values) and the map position
+#   zones    the zone list that was planned (text, same format as the Regional page)
+#   design   the last design inputs (and which planned tank they belong to)
+AREA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "area_state.json")
+
+
+def load_area():
+    try:
+        with open(AREA_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_area(area):
+    with open(AREA_FILE, "w", encoding="utf-8") as f:
+        json.dump(area, f)
+
+
+@app.before_request
+def use_project_prices():
+    """Today's rates from the project (Prices box) are used by every page."""
+    if cm.set_prices(load_area().get("prices")):
+        rp.SITE_OVERHEAD = cm.PRICES["site"] / cm.PRICES["20"]
+        rp.DIST_COST_PER_ML_KM = cm.PRICES["pipe"] / cm.PRICES["20"]
+        rp._design_cache.clear()
+        rp._group_cache.clear()
+
+
+app.jinja_env.filters["rs"] = cm.fmt_rupees
+
+
+@app.context_processor
+def project_path():
+    """The four steps of a project and how far each has got (shown on every page)."""
+    if not g.get("user"):
+        return {}
+    area = load_area()
+    zones = (area.get("map") or {}).get("zones") or []
+    planned = area.get("plan_summary")
+    d = area.get("design")
+    built = None
+    if project_exists():
+        try:
+            st = get_state()
+            built = {"pct": ct.overall_progress(st), "plan": st["plan"], "cap": st["site"]["capacity_liters"] / 1000}
+        except Exception:
+            built = None
+    return {"path": {"zones": len(zones), "plan": planned, "design": d, "built": built}}
 
 
 def need(permission):
@@ -172,8 +224,10 @@ def overview():
     if not project_exists():
         return render_template("empty.html", page="overview")
     st = get_state()
+    inputs, out = quiet(ct.plan_design, st)
+    scene = build_scene(inputs, out, progress=st["progress"], done=ct.done_parts(st))
     return render_template(
-        "overview.html", page="overview", st=st,
+        "overview.html", page="overview", st=st, progress_scene=json.dumps(scene), spent=quiet(ct.cost_spent, st),
         pct=ct.overall_progress(st), weights=ct.STAGE_WEIGHTS,
         locked=ct.locked_columns(st), recent=list(reversed(st["log"]))[:8])
 
@@ -197,7 +251,10 @@ def site_desk():
             area, extra = bs.from_design(out, member)
             need, rows = bs.options(member, area, dias, **extra)
             bars = {"member": member, "label": bs.MEMBER_KINDS[member], "need": need, "rows": rows, "dias": dias}
+    measures = quiet(ct.site_measures, st)
     return render_template("site_desk.html", page="site", st=st, grades=ct.GRADES, weights=ct.STAGE_WEIGHTS,
+                           measures=measures, rep=quiet(ct.current_report, st), part_items=ct.PART_ITEMS,
+                           prices=cm.PRICES, price_labels=cm.PRICE_LABELS, defaults=cm.DEFAULT_PRICES,
                            bars=bars, bar_sizes=bs.STANDARD_DIAMETERS_MM, member=member, dias=dias)
 
 
@@ -217,8 +274,14 @@ def _fill_from_place(args, form):
              "ground_tank": args.get("ground_tank", ""), "ground_zone": args.get("ground_zone", ""),
              "dist_km": args.get("dist_km", "")}
     notes = []
-    if args.get("capacity_kl"):
-        form["capacity_kl"] = args.get("capacity_kl")
+    for k in ("capacity_kl", "staging_height_m", "soil_bearing_kpa", "wind_speed_m_s", "seismic_zone_factor"):
+        if args.get(k):
+            try:
+                form[k] = float(args.get(k))
+            except ValueError:
+                pass
+    if args.get("seismic_soil_type") in ("rock", "medium", "soft"):
+        form["seismic_soil_type"] = args.get("seismic_soil_type")
     try:
         site = None
         if place["town"]:
@@ -262,34 +325,51 @@ def _fill_from_place(args, form):
     return place, notes
 
 
+def _read_design_values(src):
+    vals = {}
+    for key, (lo, hi, label) in DESIGN_LIMITS.items():
+        raw = str(src.get(key, "")).strip()
+        try:
+            v = float(raw)
+        except ValueError:
+            raise ValueError(f"{label}: enter a number.")
+        if not lo <= v <= hi:
+            raise ValueError(f"{label} must be between {lo} and {hi}.")
+        vals[key] = v
+    return vals
+
+
 @app.route("/design", methods=["GET", "POST"])
 @need("view")
 def design():
     form = {"capacity_kl": 500, "staging_height_m": 16, "soil_bearing_kpa": 150,
             "wind_speed_m_s": 44, "seismic_zone_factor": 0.16, "seismic_soil_type": "medium"}
-    place, place_notes = _fill_from_place(request.args, form) if request.method == "GET" and request.args else (
-        {"storeys": 2}, [])
+    area = load_area()
+    src, tank = None, None
+    if request.method == "POST":
+        src, tank = request.form, area.get("design", {}).get("tank")
+    elif request.args.get("run"):
+        src, tank = request.args, ({"no": request.args.get("tank"), "serves": request.args.get("serves", "")}
+                                   if request.args.get("tank") else None)
+    elif not request.args and area.get("design"):
+        src, tank = area["design"]["values"], area["design"].get("tank")
+    place, place_notes = _fill_from_place(request.args, form) if request.method == "GET" and request.args \
+        and not request.args.get("run") else ({"storeys": 2}, [])
     results = None
     ideas = None
+    rec = None
     dropped = 0
-    if request.method == "POST":
-        soil_kind = request.form.get("seismic_soil_type", "medium")
+    if src is not None:
+        soil_kind = src.get("seismic_soil_type", "medium")
         form["seismic_soil_type"] = soil_kind if soil_kind in ("rock", "medium", "soft") else "medium"
-        vals = {}
-        for key, (lo, hi, label) in DESIGN_LIMITS.items():
-            raw = request.form.get(key, "").strip()
-            form[key] = raw
-            try:
-                v = float(raw)
-            except ValueError:
-                flash(f"{label}: enter a number.", "error")
-                return render_template("design.html", page="design", form=form, results=None, dropped=0,
-                                       limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
-            if not lo <= v <= hi:
-                flash(f"{label} must be between {lo} and {hi}.", "error")
-                return render_template("design.html", page="design", form=form, results=None, dropped=0,
-                                       limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
-            vals[key] = v
+        for key in DESIGN_LIMITS:
+            form[key] = src.get(key, form[key])
+        try:
+            vals = _read_design_values(src)
+        except ValueError as e:
+            flash(str(e), "error")
+            return render_template("design.html", page="design", form=form, results=None, dropped=0, tank=tank,
+                                   limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
         site = {"capacity_liters": vals["capacity_kl"] * 1000,
                 "staging_height_m": vals["staging_height_m"],
                 "soil_bearing_kpa": vals["soil_bearing_kpa"],
@@ -300,10 +380,14 @@ def design():
             cands = quiet(opt.run_optimization, site)
             results, dropped = quiet(opt.refine_with_real_engine, cands, site)
             ideas = quiet(opt.design_options, site)
+            rec = quiet(ad.recommend, {"capacity_kl": vals["capacity_kl"], **{k: site[k] for k in site if k != "capacity_liters"}})
+            area = load_area()
+            area["design"] = {"values": {**vals, "seismic_soil_type": form["seismic_soil_type"]}, "tank": tank}
+            save_area(area)
         except Exception:
             flash("The design could not be computed for these inputs. Check them and try again.", "error")
-    return render_template("design.html", page="design", form=form, results=results, ideas=ideas,
-                           dropped=dropped, limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
+    return render_template("design.html", page="design", form=form, results=results, ideas=ideas, tank=tank,
+                           dropped=dropped, rec=rec, limits=DESIGN_LIMITS, **_design_page_extras(place, place_notes))
 
 
 def _design_page_extras(place, notes):
@@ -331,7 +415,7 @@ OUTPUT_ROWS = [
         ("Sloshing wave height", "sloshing_height_m", "m"), ("Base shear (governing case)", "base_shear_kn", "kN"),
         ("Base moment (governing case)", "base_moment_knm", "kN m")]),
     ("Staging and foundation", [
-        ("Column diameter (at base)", "staging_column_diameter_mm", "mm"), ("Bracing tiers", "staging_num_bracing_tiers", ""),
+        ("Column diameter (at base)", "staging_column_diameter_mm", "mm"), ("Column storeys (bracing beams between)", "staging_num_bracing_tiers", ""),
         ("Governing lateral case", "governing_lateral_detail", ""), ("Extra axial load per column", "staging_extra_axial_per_column_kn", "kN"),
         ("Column end moment", "staging_column_moment_knm", "kN m"), ("Combined stress ratio (must be ≤ 1)", "column_interaction_ratio", ""),
         ("Tank + water at column tops", "total_dead_load_kn", "kN"), ("Staging self weight", "staging_self_weight_kn", "kN"),
@@ -392,9 +476,10 @@ def design_detail():
             items.append((label, val, unit))
         sections.append((title, items))
     slender = [w for w in out.warnings if "NOT valid" in w]
+    tank_no = src.get("tank") if (src.get("tank") or "").isdigit() else None
     return render_template("detail.html", page="design", inputs=inputs, out=out, cost=cost,
                            sections=sections, scene_json=json.dumps(scene), vals=vals, n=n, grade=grade,
-                           slender=slender)
+                           slender=slender, tank_no=tank_no)
 
 
 # ------------------------------------------------------------ map: draw zones, auto population and ground level
@@ -402,7 +487,36 @@ def design_detail():
 @need("view")
 def map_page():
     return render_template("map.html", page="map", towns=[(t[0], t[2], t[3]) for t in loc.TOWNS],
-                           soil_types=list(codes.TYPICAL_SBC_KPA))
+                           soil_types=list(codes.TYPICAL_SBC_KPA), saved=load_area().get("map") or {})
+
+
+@app.route("/api/area", methods=["POST"])
+@need("view")
+def api_area():
+    """Save the map drawing (source, zones and their values, map position). Called by the Map page."""
+    raw = request.form.get("data", "")
+    if len(raw) > 300_000:
+        return jsonify({"error": "too much data"}), 400
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("zones", []), list):
+            raise ValueError
+    except ValueError:
+        return jsonify({"error": "bad data"}), 400
+    area = load_area()
+    area["map"] = data
+    save_area(area)
+    return jsonify({"saved": True})
+
+
+@app.route("/area/new", methods=["POST"])
+@need("start")
+def area_new():
+    """Start a new area: the saved map, plan and design are kept as a dated backup file."""
+    if os.path.exists(AREA_FILE):
+        os.replace(AREA_FILE, AREA_FILE.replace(".json", time.strftime("_%Y%m%d_%H%M%S.json")))
+    flash("New area started. The previous one is kept as a backup file.", "ok")
+    return redirect(url_for("map_page"))
 
 
 @app.route("/api/zone")
@@ -430,22 +544,93 @@ def api_zone():
 DEMO_ZONES_CSV = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "zones_demo.csv"), encoding="utf-8").read()
 
 
+# ------------------------------------------------------------ area design: every tank of the plan together
+def _area_tanks(area):
+    """The tanks of the saved plan with their recommended and chosen designs."""
+    ps = area.get("plan_summary") or {}
+    choices = area.get("choices") or {}
+    rows = []
+    for it in ps.get("items") or []:
+        rec = it.get("rec")
+        ch = choices.get(str(it["no"]))
+        use = ch or rec
+        if not use:
+            continue
+        _, out, s = ad.design(it["site"], use["num_columns"], use["grade"], use["hd_ratio"])
+        rec_s = ad.design(it["site"], rec["num_columns"], rec["grade"], rec["hd_ratio"])[2] if rec else None
+        rows.append({**it, "use": use, "chosen_by": "engineer" if ch else "recommended", "s": s, "rec_s": rec_s,
+                     "warnings": [w for w in out.warnings if "NOT valid" not in w]})
+    return ps, rows
+
+
+@app.route("/area-design")
+@need("view")
+def area_design():
+    area = load_area()
+    ps, rows = _area_tanks(area)
+    if not rows:
+        flash("Plan the tanks first: the area design is made from the plan.", "error")
+        return redirect(url_for("regional"))
+    scene = ad.lineup_scene([{"label": f"Tank {r['no']} ({r['serves']})", "site": r["site"], "ground_m": r["ground_m"],
+                              **r["use"]} for r in rows])
+    total = sum(r["s"]["cost"] for r in rows)
+    rec_total = sum(r["rec_s"]["cost"] for r in rows if r["rec_s"])
+    return render_template("area.html", page="regional", ps=ps, rows=rows, scene_json=json.dumps(scene),
+                           total=total, rec_total=rec_total, columns=ad.COLUMNS, grades=ad.GRADES, shapes=ad.SHAPES,
+                           today=time.strftime("%d %B %Y"))
+
+
+@app.route("/area-design/choice", methods=["POST"])
+@need("start")
+def area_choice():
+    """The engineer changes the design of one tank (or goes back to the recommended one)."""
+    area = load_area()
+    f = request.form
+    no = f.get("tank", "")
+    items = {str(it["no"]): it for it in (area.get("plan_summary") or {}).get("items") or []}
+    if no not in items:
+        abort(400)
+    choices = area.setdefault("choices", {})
+    if f.get("reset"):
+        choices.pop(no, None)
+        flash(f"Tank {no} is back to the recommended design.", "ok")
+    else:
+        try:
+            n, g, hd = int(f.get("num_columns")), int(f.get("grade")), round(float(f.get("hd_ratio")), 2)
+            if n not in ad.COLUMNS or g not in ad.GRADES or hd not in ad.SHAPES:
+                raise ValueError
+        except (TypeError, ValueError):
+            flash("Choose the columns, a grade of M30 or more, and a tank shape from the lists.", "error")
+            return redirect(url_for("area_design"))
+        _, out, s = ad.design(items[no]["site"], n, g, hd)
+        if not s["valid"]:
+            flash(f"Tank {no} with {n} columns, M{g}, H/D {hd} fails a check ({next(w for w in out.warnings if 'NOT valid' in w)}) "
+                  "and was not saved.", "error")
+            return redirect(url_for("area_design"))
+        choices[no] = {"num_columns": n, "grade": g, "hd_ratio": hd}
+        flash(f"Tank {no} changed to {n} columns, M{g}, H/D {hd}. The report below is updated.", "ok")
+    save_area(area)
+    return redirect(url_for("area_design") + f"#tank{no}")
+
+
 @app.route("/regional", methods=["GET", "POST"])
 @need("view")
 def regional():
-    text = DEMO_ZONES_CSV
+    area = load_area()
+    text = area.get("zones") or DEMO_ZONES_CSV
     result = None
-    if request.method == "POST":
-        text = (request.form.get("zones") or "").strip() + "\n"
+    if request.method == "POST" or area.get("zones"):
+        if request.method == "POST":
+            text = (request.form.get("zones") or "").strip() + "\n"
         if len(text) > 20000:
             flash("That is too much text for a zone list (limit 20,000 characters).", "error")
-            return render_template("regional.html", page="regional", text=text, result=None,
+            return render_template("regional.html", page="regional", text=text, result=None, demo=False, from_map=False,
                                    soil_types=list(codes.TYPICAL_SBC_KPA))
         try:
             zones = rp.load_zones_from_text(text)
             if not zones:
                 raise ValueError("No zones found. The first line must be the column names.")
-            arrangements = quiet(rp.plan, zones)
+            arrangements = quiet(rp.with_sharing, quiet(rp.plan, zones))
             if not arrangements:
                 flash("No arrangement satisfies the service-radius and tank-size limits. "
                       "Increase the radius, allow bigger tanks or add zones.", "error")
@@ -456,7 +641,24 @@ def regional():
                 tanks = []
                 for i, grp in enumerate(sorted(best["groups"], key=lambda g_: g_["zones"]), 1):
                     d = grp["design"]
-                    tanks.append({"no": i, "cap": grp["capacity_kl"], "need": grp["need_kl"],
+                    mem = [zones[j] for j in grp["zones"]]
+                    tsite = {"capacity_kl": grp["capacity_kl"], "staging_height_m": grp["staging_m"],
+                             "soil_bearing_kpa": round(min(z["soil"] for z in mem)),
+                             "wind_speed_m_s": max(z["wind"] for z in mem),
+                             "seismic_zone_factor": max(z["seismic"] for z in mem),
+                             "seismic_soil_type": max((z["seismic_soil"] for z in mem), key=rp._SOIL_RANK.get)}
+                    chains = best.get("chains", [])
+                    fed_from = next((c for c in chains if c["end"] == i), None)
+                    feeds = [c for c in chains if c["feeder"] == i]
+                    if fed_from:
+                        role = (f"End tank, fed by gravity from Tank {fed_from['feeder']}" if fed_from["gravity"]
+                                else f"End tank, water pumped on from Tank {fed_from['feeder']}")
+                    else:
+                        role = "Filled straight from the source"
+                    if feeds:
+                        role += "; also feeder for " + ", ".join(f"Tank {c['end']}" for c in feeds)
+                    tanks.append({"site": tsite, "no": i, "cap": grp["capacity_kl"], "need": grp["need_kl"],
+                                  "role": role, "held": grp.get("need_kl_shared"),
                                   "serves": ", ".join(zones[j]["name"] for j in grp["zones"]),
                                   "staging": grp["staging_m"], "far": max(grp["dists"]), "d": d,
                                   "ground": grp["ground_m"], "staging_need": grp["staging_need_m"],
@@ -470,6 +672,26 @@ def regional():
                 for oh in (0, 10, 20, 40, 80, 160, 320):
                     b2 = min(arrangements, key=lambda a_: rp.total(a_, oh))
                     sens.append({"oh": oh, "k": b2["k"], "total": rp.total(b2, oh)})
+                for t in tanks:                          # the recommended design for every tank
+                    t["rec"] = quiet(ad.recommend, t["site"])
+                area = load_area()
+                if area.get("zones") != text:
+                    area.pop("choices", None)            # a new plan: the engineer's earlier choices no longer apply
+                area["zones"] = text
+                area["plan_summary"] = {
+                    "tanks": len(tanks), "total": round(rp.total(best), 1),
+                    "list": [{"no": t["no"], "cap": t["cap"], "serves": t["serves"]} for t in tanks],
+                    "items": [{"no": t["no"], "serves": t["serves"], "site": t["site"], "ground_m": t["ground"],
+                               "role": t["role"], "need_kl": t["need"], "held_kl": t["held"],
+                               "rec": ({k: t["rec"]["pick"][k] for k in ("num_columns", "grade", "hd_ratio")}
+                                       if t["rec"] else None),
+                               "rec_why": t["rec"]["why"] if t["rec"] else ""} for t in tanks],
+                    "chains": best.get("chains", []), "saving": best.get("saving", 0.0),
+                    "pipes": [{k: p[k] for k in ("from", "to", "length_m", "dia_mm", "flow_lps", "kind")}
+                              for p in (net["pipes"] if net else [])],
+                    "pump_head_m": net["pump_head_m"] if net else None,
+                    "source": net["source"]["name"] if net else None}
+                save_area(area)
                 result = {"zones": zones, "tanks": tanks, "best": best, "total": rp.total(best),
                           "by_k": by_k, "sens": sens, "map_svg": map_svg, "net": net,
                           "years": rp.DESIGN_YEARS, "frac": rp.STORAGE_FRACTION,
@@ -478,7 +700,8 @@ def regional():
             flash(str(e), "error")
         except Exception as e:
             flash(f"Could not read the zone list: {e}", "error")
-    return render_template("regional.html", page="regional", text=text, result=result,
+    return render_template("regional.html", page="regional", text=text, result=result, hd=rp.HD_RATIO,
+                           from_map=bool((area.get("map") or {}).get("zones")), demo=(text.strip() == DEMO_ZONES_CSV.strip()),
                            soil_types=list(codes.TYPICAL_SBC_KPA))
 
 
@@ -513,6 +736,43 @@ def start_project():
     return redirect(url_for("overview"))
 
 
+@app.route("/project/start-with", methods=["POST"])
+@need("start")
+def start_project_with():
+    """Start a construction project with the design the engineer chose on the details page.
+    An existing project is kept as a dated backup file, not deleted."""
+    f = request.form
+    try:
+        vals = {k: _num(k, lo, hi, label, f) for k, (lo, hi, label) in DESIGN_LIMITS.items()}
+        n = int(_num("num_columns", 6, 16, "Columns", f))
+        grade = int(_num("grade", 20, 40, "Concrete grade", f))
+        hd = round(_num("hd_ratio", 0.3, 1.0, "Tank shape H/D", f), 2)
+        soil_kind = f.get("seismic_soil_type") if f.get("seismic_soil_type") in ("rock", "medium", "soft") else "medium"
+    except ValueError as e:
+        flash(str(e), "error")
+        return redirect(url_for("design"))
+    if project_exists():
+        backup = ct.STATE_FILE.replace(".json", time.strftime("_%Y%m%d_%H%M%S.json"))
+        os.replace(ct.STATE_FILE, backup)
+    site = {"capacity_liters": vals["capacity_kl"] * 1000, "staging_height_m": vals["staging_height_m"],
+            "soil_bearing_kpa": vals["soil_bearing_kpa"], "wind_speed_m_s": vals["wind_speed_m_s"],
+            "seismic_zone_factor": vals["seismic_zone_factor"], "seismic_soil_type": soil_kind}
+    st = quiet(ct.new_state, site)
+    st["log"] = [e for e in st["log"] if not e["text"].startswith("Project created")]   # the engineer's choice replaces the automatic one
+    st["plan"] = {"num_columns": n, "grade": grade, "hd_ratio": hd}
+    st["original_plan"] = dict(st["plan"])
+    tank = (load_area().get("design") or {}).get("tank")
+    if (f.get("tank_no") or "").isdigit():
+        tank = {"no": f["tank_no"], "serves": f.get("tank_serves", "")}
+    st["tank"] = tank
+    ct.log(st, "decision", f"Project started with the engineer's chosen design: {n} columns, M{grade}, H/D {hd}, "
+                           f"{vals['capacity_kl']:.0f} kL on {vals['staging_height_m']:.0f} m staging"
+                           + (f", for Tank {tank['no']} of the area plan (serves {tank['serves']})." if tank else "."))
+    ct.save_state(st)
+    flash(f"Project started with {n} columns, M{grade}, H/D {hd}. Log progress on the Site desk.", "ok")
+    return redirect(url_for("overview"))
+
+
 @app.route("/progress", methods=["POST"])
 @need("log")
 def post_progress():
@@ -529,6 +789,73 @@ def post_progress():
     st["log"][-1]["text"] = by(st["log"][-1]["text"])
     ct.save_state(st)
     flash(f"{STAGE_LABEL[stage]} is now {max(0, min(100, pct)):.0f}% complete.", "ok")
+    return redirect(url_for("site_desk"))
+
+
+@app.route("/site-report", methods=["POST"])
+@need("log")
+def post_site_report():
+    """Today on site: what is physically done, in site terms. The % of each stage is worked out."""
+    st = get_state()
+    f = request.form
+    m = quiet(ct.site_measures, st)
+    try:
+        f_m3 = float(f.get("foundation_m3") or 0)
+        storeys = int(f.get("storeys_done") or 0)
+        wall_m = float(f.get("wall_m") or 0)
+        if f_m3 < 0 or storeys < 0 or wall_m < 0:
+            raise ValueError
+    except ValueError:
+        flash("Enter the foundation concrete in m³, the storeys as a whole number and the wall height in metres.", "error")
+        return redirect(url_for("site_desk"))
+    allowed = {k for items in ct.PART_ITEMS.values() for k, _, _ in items}
+    rep = {"foundation_m3": min(f_m3, m["foundation_m3"]), "storeys_done": min(storeys, m["storeys"]),
+           "wall_m": min(wall_m, m["wall_m"]), "done": [d for d in f.getlist("done") if d in allowed]}
+    n_log = len(st["log"])
+    changed = quiet(ct.record_site_report, st, rep)
+    for e in st["log"][n_log:]:
+        e["text"] = by(e["text"])
+    ct.save_state(st)
+    if changed:
+        flash("Saved. " + ", ".join(f"{STAGE_LABEL[s]} {st['progress'][s]:.0f}%" for s in changed)
+              + f". Whole project {ct.overall_progress(st):.0f}% done.", "ok")
+    else:
+        flash("Nothing new since the last report.", "ok")
+    return redirect(url_for("site_desk"))
+
+
+@app.route("/prices", methods=["POST"])
+@need("site_data")
+def post_prices():
+    """Today's rates in rupees. Every cost and every ranking uses them from now on."""
+    area = load_area()
+    old = dict(cm.PRICES)
+    new = {}
+    for k in cm.DEFAULT_PRICES:
+        raw = (request.form.get(k) or "").replace(",", "").strip()
+        if not raw:
+            continue
+        try:
+            v = float(raw)
+            if v <= 0:
+                raise ValueError
+        except ValueError:
+            flash(f"{cm.PRICE_LABELS[k]}: enter a positive number.", "error")
+            return redirect(url_for("site_desk"))
+        new[k] = v
+    if request.form.get("reset"):
+        new = {}
+    area["prices"] = new
+    save_area(area)
+    use_project_prices()
+    moved = [f"{cm.PRICE_LABELS[k].split(' (')[0]} ₹{old[k]:,.0f} → ₹{cm.PRICES[k]:,.0f}"
+             for k in cm.PRICES if abs(cm.PRICES[k] - old[k]) > 1e-9]
+    if moved and project_exists():
+        st = get_state()
+        ct.log(st, "prices", by("Prices changed: " + "; ".join(moved) + "."))
+        ct.save_state(st)
+    flash(("Prices saved: " + "; ".join(moved) + ". Advice and every cost now use them.") if moved
+          else "Prices unchanged.", "ok")
     return redirect(url_for("site_desk"))
 
 
@@ -552,7 +879,7 @@ def post_stock():
             flash("Enter the available concrete in cubic metres, or leave it empty for unlimited.", "error")
             return redirect(url_for("site_desk"))
         quiet(ct.set_stock, st, grade, val)
-        msg = f"M{grade} stock set to {val:.1f} m3."
+        msg = f"M{grade} stock set to {val:.1f} m³."
     st["log"][-1]["text"] = by(st["log"][-1]["text"])
     ct.save_state(st)
     flash(msg, "ok")
@@ -587,11 +914,11 @@ def post_site_data():
     try:
         new_cap = None if cap in ("", "none") else float(cap)
     except ValueError:
-        flash("Enter the cost cap as a number, or leave it empty for none.", "error")
+        flash("Enter the cost cap in rupees, or leave it empty for none.", "error")
         return redirect(url_for("site_desk"))
     if new_cap != st["max_cost"]:
         st["max_cost"] = new_cap
-        ct.log(st, "cap", by(f"Cost cap set to {new_cap}."))
+        ct.log(st, "cap", by("Cost cap removed." if new_cap is None else f"Cost cap set to ₹{new_cap:,.0f}."))
         changed.append("cost cap")
     ct.save_state(st)
     for text in refused:
@@ -608,11 +935,14 @@ def post_site_data():
 @need("approve")
 def post_accept():
     st = get_state()
+    n_log = len(st["log"])
     quiet(ct.accept, st, request.form.get("option", "0"))
-    if st["log"] and st["log"][-1]["type"] == "decision":
-        st["log"][-1]["text"] = by(st["log"][-1]["text"])
+    for e in st["log"][n_log:]:
+        e["text"] = by(e["text"])
     ct.save_state(st)
-    flash("Plan updated for all work not yet started.", "ok")
+    p = st["plan"]
+    flash(f"Plan updated: {p['num_columns']} columns, M{p['grade']}, H/D {p['hd_ratio']} for the work still to be cast. "
+          "The Site desk and the 3D now follow it.", "ok")
     return redirect(url_for("advice"))
 
 

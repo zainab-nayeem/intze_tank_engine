@@ -24,6 +24,7 @@ NSGA-II settings: population 40, 40 generations, seed 42 (reproducible). The thr
 choices are searched as numbers and rounded to the nearest allowed option.
 """
 
+import codes
 import numpy as np
 import pandas as pd
 import joblib
@@ -37,7 +38,7 @@ from cost_model import total_relative_cost
 from train_surrogate import INPUT_FEATURES
 
 NUM_COLUMNS_OPTIONS = [6, 8, 10, 12]
-CONCRETE_GRADE_OPTIONS = [20, 25, 30, 35, 40]
+CONCRETE_GRADE_OPTIONS = list(codes.ALLOWED_GRADES)     # IS 3370 (Part 1):2009: at least M30 for the tank
 HD_OPTIONS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 
 _MODELS = {}

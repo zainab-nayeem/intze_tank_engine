@@ -40,7 +40,7 @@ def regional_svg(zones, best, width=640, height=480, pad=60, network=None):
     # 1 km scale bar (1 degree of latitude is about 111 km)
     km = s / 111.0
 
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" '
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height + 34}" width="100%" '
            f'role="img" aria-label="Map of zones and proposed tanks" style="max-width:{width}px;background:#fff">']
     for g in best["groups"]:
         gx, gy = xy(g["lat"], g["lon"])
@@ -51,8 +51,12 @@ def regional_svg(zones, best, width=640, height=480, pad=60, network=None):
         for p in network["pipes"]:
             x1, y1 = xy(*p["from_xy"])
             x2, y2 = xy(*p["to_xy"])
-            out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#2f3d4a" '
-                       f'stroke-width="3" stroke-dasharray="8 5"/>')
+            if p.get("kind") == "gravity":              # gravity main from a feeder tank: solid blue
+                out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#2b6cb0" '
+                           f'stroke-width="3"/>')
+            else:
+                out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#2f3d4a" '
+                           f'stroke-width="3" stroke-dasharray="8 5"/>')
             lx, ly = x1 + 0.4 * (x2 - x1), y1 + 0.4 * (y2 - y1)        # label 40 % along, beside the line
             nx, ny = -(y2 - y1), (x2 - x1)
             nl = math.hypot(nx, ny) or 1
@@ -83,10 +87,12 @@ def regional_svg(zones, best, width=640, height=480, pad=60, network=None):
                    f'L{gx - 9:.1f},{gy:.1f} Z" fill="#d93b3b" stroke="#fff" stroke-width="1.5"/>')
         out.append(f'<text x="{gx:.1f}" y="{gy - lift:.1f}" text-anchor="middle" font-size="12" font-weight="bold" '
                    f'fill="#222" stroke="#fff" stroke-width="3" paint-order="stroke">{g["capacity_kl"]} kL</text>')
-    out.append(f'<line x1="{pad}" y1="{height - 20}" x2="{pad + km:.1f}" y2="{height - 20}" stroke="#333" stroke-width="2"/>')
-    out.append(f'<text x="{pad + km / 2:.1f}" y="{height - 26}" text-anchor="middle" font-size="11" fill="#333">1 km</text>')
-    out.append(f'<text x="{width - pad}" y="{height - 16}" text-anchor="end" font-size="11" fill="#666">'
-               f'blue = zones (size = demand), red = tanks'
-               f'{", green = source, dashed = pumping main" if network else ""}</text>')
+    out.append(f'<line x1="{pad}" y1="{height + 14}" x2="{pad + km:.1f}" y2="{height + 14}" stroke="#333" stroke-width="2"/>')
+    out.append(f'<text x="{pad + km / 2:.1f}" y="{height + 8}" text-anchor="middle" font-size="11" fill="#333">1 km</text>')
+    out.append(f'<text x="{width - pad}" y="{height + 10}" text-anchor="end" font-size="11" fill="#666">'
+               f'blue = zones (size = demand), red = tanks{", green = source" if network else ""}</text>')
+    if network:
+        out.append(f'<text x="{width - pad}" y="{height + 24}" text-anchor="end" font-size="11" fill="#666">'
+                   f'dashed = pumping main, solid blue = gravity main</text>')
     out.append('</svg>')
     return "".join(out)

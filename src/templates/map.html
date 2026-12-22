@@ -3,18 +3,18 @@
 {% block content %}
 <section>
   <h2>Draw the service area</h2>
-  <p class="sub">Go to the town, place the water source, and draw each zone by clicking its corners. For every zone the platform works out the area, estimates the population from Census 2011 (district density, grown to 2026), reads the seismic zone and wind speed from the IS code town lists, and fetches the ground level. Check the numbers, change any you know better, then plan the tanks. Needs the internet for the map pictures and ground levels; without it, type the zones on the Regional page instead.</p>
+  <p class="sub">Go to the town, place the water source, and draw each zone by clicking its corners. For every zone the platform works out the area, estimates the population from Census 2011 (district density, grown to 2026), reads the seismic zone and wind speed from the IS code town lists, and fetches the ground level. Check the numbers, change any you know better, then plan the tanks. Needs the internet for the map pictures and ground levels; without it, type the zones as text on the Plan page instead.</p>
 
   <div class="card" style="padding:14px">
-    <div class="row" style="align-items:flex-end">
-      <div class="field"><label for="q">Search a place (village, area, road, landmark)</label><input id="q" placeholder="Majitar, Sikkim"></div>
+    <div style="display:grid;grid-template-columns:2fr auto;gap:12px;align-items:end">
+      <div class="field"><label for="q">Search a place (village, area, road, landmark)</label><input id="q" type="text" placeholder="Majitar, Sikkim"></div>
       <div class="field"><button class="btn" type="button" id="search">Search</button></div>
     </div>
-    <div id="results" style="margin:6px 0"></div>
-    <div class="row" style="align-items:flex-end">
+    <div id="results" style="margin:0 0 6px"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end">
       <div class="field"><label for="goto">or go to a code-list town</label>
         <select id="goto"><option value="">(choose)</option>{% for t in towns %}<option value="{{ t[1] }},{{ t[2] }}">{{ t[0] }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="ll">or latitude, longitude</label><input id="ll" placeholder="27.19, 88.50"></div>
+      <div class="field"><label for="ll">or latitude, longitude</label><input id="ll" type="text" placeholder="27.19, 88.50"></div>
       <div class="field"><button class="btn" type="button" id="go">Go</button></div>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0">
@@ -36,14 +36,22 @@
   <h2>Source and zones</h2>
   <div class="card">
     <table class="kv" id="tbl">
-      <tr><td><b>name</b></td><td><b>area km²</b></td><td><b>population</b></td><td><b>ground m</b></td><td><b>soil</b></td><td><b>storeys</b></td><td></td></tr>
+      <tr><td><b>name</b></td><td><b>area km²</b></td><td><b>population today</b></td><td><b>ground m</b></td><td><b>soil</b></td><td><b>storeys</b></td><td></td></tr>
     </table>
     <div id="notes"></div>
-    <form method="post" action="{{ url_for('regional') }}" id="planform" style="margin-top:14px">
+    <p class="note" id="planmsg" style="color:#ff9aab;margin-top:14px"></p>
+    <div class="actions" style="margin-top:8px">
+    <form method="post" action="{{ url_for('regional') }}" id="planform">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <input type="hidden" name="zones" id="zones_csv">
       <button class="btn primary" type="submit" id="plan">Plan the tanks</button>
     </form>
+    <form method="post" action="{{ url_for('area_new') }}"
+          onsubmit="return confirm('Start a new area? The current one is kept as a backup file.');">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="btn" type="submit">Start a new area</button>
+    </form>
+    </div>
   </div>
 </section>
 
@@ -54,11 +62,14 @@
   var rows = [];          // one per zone: {name, points, area, lat, lon, pop, ground, soil, storeys}
   var src = null;         // {name, lat, lon, ground}
   var hint = document.getElementById('hint');
-  var map = MapDraw(document.getElementById('map'), { lat: 26.72, lon: 88.43, zoom: 13, onChange: changed,
+  var SAVED = {{ saved|tojson }};
+  var sv = SAVED.view || {};
+  var map = MapDraw(document.getElementById('map'), { lat: sv.lat || 26.72, lon: sv.lon || 88.43, zoom: sv.zoom || 13, onChange: changed,
     onPointer: function (la, lo, z) { document.getElementById('pointer').textContent =
       'Pointer: ' + la.toFixed(5) + ', ' + lo.toFixed(5) + '   ·   zoom ' + z.toFixed(1); } });
 
   function say(t) { hint.textContent = t; }
+  function warn(t) { say(t); var m = document.getElementById('planmsg'); m.textContent = t; }
   function changed(kind, obj) {
     if (kind === 'source') {
       src = { name: 'Source', lat: obj.lat, lon: obj.lon, ground: '' };
@@ -84,6 +95,21 @@
     }).catch(function () { r.note = (r.note || '') + ' Ground level could not be fetched: type it.'; render(); });
   }
 
+  // ---- saved on the server, so the drawing is still here after leaving the page
+  var saveTimer = null;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      var fd = new FormData();
+      fd.append('csrf', '{{ csrf_token() }}');
+      fd.append('data', JSON.stringify({ view: map.view(), source: src, zones: rows }));
+      fetch('{{ url_for("api_area") }}', { method: 'POST', body: fd });
+    }, 400);
+  }
+  (SAVED.zones || []).forEach(function (r) { rows.push(r); map.addZone(r); });
+  if (SAVED.source) { src = SAVED.source; map.setSource(src); }
+  if (rows.length || src) { render(); say('Your saved area is loaded. Add zones, change values, or plan the tanks.'); }
+
   function cell(v, key, i, w) { return '<input data-i="' + i + '" data-k="' + key + '" value="' + v + '" style="width:' + w + 'px">'; }
   function render() {
     var t = document.getElementById('tbl'), html = t.rows[0].outerHTML;
@@ -91,11 +117,19 @@
     rows.forEach(function (r, i) {
       var soil = '<select data-i="' + i + '" data-k="soil">' + SOILS.map(function (s) { return '<option' + (s === r.soil ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>';
       var st = '<select data-i="' + i + '" data-k="storeys">' + [1, 2, 3].map(function (n) { return '<option' + (n == r.storeys ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>';
-      html += '<tr><td>' + cell(r.name, 'name', i, 110) + '</td><td>' + r.area + '</td><td>' + cell(r.pop, 'pop', i, 90) + '</td><td>' +
+      html += '<tr><td>' + cell(r.name, 'name', i, 110) + '</td><td>' + (r.area === '' ? '' : (+r.area).toFixed(2)) + '</td><td>' + cell(r.pop, 'pop', i, 90) + '</td><td>' +
               cell(r.ground, 'ground', i, 70) + '</td><td>' + soil + '</td><td>' + st + '</td><td><button class="btn" type="button" data-del="' + i + '">remove</button></td></tr>';
     });
     t.innerHTML = html;
-    document.getElementById('notes').innerHTML = rows.map(function (r) { return r.note ? '<p class="note">' + escapeHtml(r.name) + ': ' + escapeHtml(r.note) + '</p>' : ''; }).join('');
+    save();
+    notes();
+  }
+  function notes() {
+    document.getElementById('notes').innerHTML = rows.map(function (r) {
+      var n = r.note || '';
+      if (r.ground !== '') n = n.replace(' Ground level could not be fetched: type it.', '');
+      return n ? '<p class="note">' + escapeHtml(r.name) + ': ' + escapeHtml(n) + '</p>' : '';
+    }).join('');
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
@@ -105,6 +139,9 @@
     var obj = i == -1 ? src : rows[+i];
     obj[k] = e.target.value;
     if (k === 'name' && i != -1) { map.zones()[+i].name = e.target.value; map.redraw(); }
+    if (k === 'name' && i == -1) map.setSource(src);
+    save();
+    notes();
   });
   document.getElementById('tbl').addEventListener('click', function (e) {
     var d = e.target.getAttribute('data-del');
@@ -117,6 +154,8 @@
     if (!map.finishZone()) { say('A zone needs at least 3 corners.'); return; }
     map.setMode('pan'); say('Zone added. Draw another or plan the tanks.');
   };
+  document.getElementById('map').addEventListener('mouseup', save);
+  document.getElementById('map').addEventListener('wheel', save);
   document.getElementById('zin').onclick = function () { map.zoomBy(1); };
   document.getElementById('zout').onclick = function () { map.zoomBy(-1); };
   document.getElementById('go').onclick = function () {
@@ -151,9 +190,10 @@
   document.getElementById('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
   document.getElementById('planform').addEventListener('submit', function (e) {
-    if (!rows.length) { e.preventDefault(); say('Draw at least one zone first.'); return; }
+    if (!rows.length) { e.preventDefault(); warn('Draw at least one zone first.'); return; }
     var bad = rows.filter(function (r) { return !r.pop || r.ground === ''; });
-    if (bad.length) { e.preventDefault(); say('Fill the population and ground level of ' + bad.map(function (r) { return r.name; }).join(', ') + '.'); return; }
+    if (bad.length) { e.preventDefault(); warn('Fill the population and ground level of ' + bad.map(function (r) { return r.name; }).join(', ') + ' (in the table below the map).'); return; }
+    if (src && src.ground === '') { e.preventDefault(); warn('Type the ground level of the water source (in the table below the map): the pump head depends on it.'); return; }
     var lines = ['name,kind,lat,lon,population,polygon,ground_m,soil_type,storeys,growth_rate_pct,lpcd'];
     var clean = function (s) { return String(s).replace(/,/g, ' '); };
     if (src) lines.push([clean(src.name), 'source', src.lat, src.lon, '', '', src.ground === '' ? 0 : src.ground, '', '', '', ''].join(','));

@@ -3,31 +3,33 @@
 {% block content %}
 <section>
   <h2>Advice</h2>
-  <p class="sub">Checked against today's site data, stock and locks. Options are listed smallest change first; options that cost more and are less safe than another are left out. Cost to complete counts concrete only (steel is not yet included here).</p>
+  <p class="sub">Checked against today's site data, stock and locks. Options are listed smallest change first; options that cost more and are less safe than another are left out. Cost to complete is the concrete and steel still to be cast, at the prices on the Site desk.</p>
 
   {% set problems = a.shortfall or a.current_short or a.foundation_short %}
   {% if a.shortfall %}
-  <div class="alert"><b>Built columns are under-sized.</b> They were cast at {{ '%.0f'|format(a.shortfall.built_mm) }} mm; today's site data needs {{ '%.0f'|format(a.shortfall.required_mm) }} mm. Jacketing is roughly {{ a.shortfall.jacket_m3 }} m³ of extra concrete (relative cost +{{ a.shortfall.jacket_cost }}). A structural engineer has to design the fix.</div>
+  <div class="alert"><b>Built columns are under-sized.</b> They were cast at {{ '%.0f'|format(a.shortfall.built_mm) }} mm; today's site data needs {{ '%.0f'|format(a.shortfall.required_mm) }} mm. Jacketing is roughly {{ a.shortfall.jacket_m3 }} m³ of extra concrete (about {{ a.shortfall.jacket_cost|rs }}). A structural engineer has to design the fix.</div>
   {% endif %}
   {% if a.foundation_short %}
-  <div class="alert"><b>Built foundation is too small.</b> It was cast for {{ '%.1f'|format(a.foundation_short.built_m2) }} m²; today's loads need {{ '%.1f'|format(a.foundation_short.required_m2) }} m². Indicative fix: extend it, about {{ a.foundation_short.extra_m3 }} m³ more concrete (relative cost +{{ a.foundation_short.extra_cost }}), designed by a structural engineer.</div>
+  <div class="alert"><b>Built foundation is too small.</b> It was cast for {{ '%.1f'|format(a.foundation_short.built_m2) }} m²; today's loads need {{ '%.1f'|format(a.foundation_short.required_m2) }} m². Indicative fix: extend it, about {{ a.foundation_short.extra_m3 }} m³ more concrete (about {{ a.foundation_short.extra_cost|rs }}), designed by a structural engineer.</div>
   {% endif %}
   {% for g, pair in a.current_short.items() %}
   <div class="alert"><b>Not enough M{{ g }} in store.</b> The current plan needs {{ '%.1f'|format(pair[0]) }} m³ and {{ '%.1f'|format(pair[1]) }} m³ is available.</div>
   {% endfor %}
-  {% if not problems %}
-  <div class="card" style="margin-bottom:18px">No problems with the current plan.</div>
-  {% endif %}
+  <div class="card" style="margin-bottom:18px">
+    <h3 style="margin-bottom:6px">Today's plan: {{ st.plan.num_columns }} columns, M{{ st.plan.grade }}, H/D {{ st.plan.hd_ratio }}{% if not problems %} <em>no problems</em>{% endif %}</h3>
+    <p class="note">Cost to complete {{ a.current_cost|rs }} · concrete still needed: {% for g, v in a.current_need.items() %}M{{ g }} {{ '%.1f'|format(v) }} m³{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  </div>
+  <h3 style="margin:28px 0 12px">{% if problems %}Ways forward{% else %}Other ways to finish (only if you want a change){% endif %}</h3>
 
   {% if not a.options %}
   <div class="lockbox"><b>No feasible option with the current stock, cap and locks.</b> Relax one of them: add concrete stock, raise the cost cap, or have the engineer review an element that is already built.</div>
   {% else %}
-  {% for o in a.options[:4] %}
+  {% for o in a.options[:5] %}{% if o.changes > 0 %}
   <div class="card opt">
     <div>
       <h3>{{ o.num_columns }} columns, M{{ o.grade }}, H/D {{ o.hd_ratio }}
         <em>{% if o.changes == 0 %}keep current plan{% else %}{{ o.changes }} change{{ 's' if o.changes > 1 }}{% endif %}</em></h3>
-      <p>Cost to complete {{ o.cost_to_complete }} ({{ '%+.1f'|format(o.cost_to_complete - a.current_cost) }} against today's plan) · lateral load {{ '%.0f'|format(o.lateral_kn) }} kN per column</p>
+      <p>Cost to complete {{ o.cost_to_complete|rs }} ({% if o.cost_to_complete >= a.current_cost %}+{% endif %}{{ (o.cost_to_complete - a.current_cost)|rs }} against today's plan) · lateral load {{ '%.0f'|format(o.lateral_kn) }} kN per column</p>
       <p>Concrete still needed: {% for g, v in o.need.items() %}M{{ g }} {{ v }} m³{% if not loop.last %}, {% endif %}{% endfor %}</p>
     </div>
     {% if o.changes > 0 %}
@@ -42,7 +44,8 @@
       {% endif %}
     {% endif %}
   </div>
-  {% endfor %}
+  {% endif %}{% endfor %}
+  {% if not (a.options|selectattr('changes', 'gt', 0)|list) %}<p class="note">No other option is worth considering with today's data.</p>{% endif %}
   {% endif %}
 </section>
 

@@ -74,7 +74,7 @@ MAX_STAGING_M = 30
 MAX_ZONES_EXACT = 8
 
 COLUMN_OPTIONS = [6, 8, 10, 12]
-GRADE_OPTIONS = [20, 25, 30, 35, 40]
+GRADE_OPTIONS = list(codes.ALLOWED_GRADES)     # IS 3370 (Part 1):2009: at least M30
 
 
 # ------------------------------------------------------------------ zones
@@ -245,10 +245,10 @@ def evaluate_group(zones, idx):
                                     "use a higher site or a booster")
             _group_cache[idx] = result
             return result
-        d = design_tank(cap, staging, min(z["soil"] for z in members),
-                        max(z["wind"] for z in members), max(z["seismic"] for z in members),
-                        max((z["seismic_soil"] for z in members), key=_SOIL_RANK.get))
-        result.update({"capacity_kl": cap, "staging_m": staging, "design": d,
+        site_args = (min(z["soil"] for z in members), max(z["wind"] for z in members),
+                     max(z["seismic"] for z in members), max((z["seismic_soil"] for z in members), key=_SOIL_RANK.get))
+        d = design_tank(cap, staging, *site_args)
+        result.update({"capacity_kl": cap, "staging_m": staging, "design": d, "site_args": site_args,
                        "tank_cost": d["cost"],
                        "dist_cost": DIST_COST_PER_ML_KM * sum(z["demand_kl_day"] / 1000 * max(dd, INTRA_ZONE_KM)
                                                               for z, dd in zip(members, dists))})
@@ -324,6 +324,10 @@ def report(zones, arrangements):
             print(f"  {p['from']:<14} -> {p['to']:<8} {p['length_m']:>5} m, {p['dia_mm']} mm, {p['flow_lps']} L/s, "
                   f"v {p['velocity']} m/s, friction {p['friction_m']} m")
         print(f"  total pipe {net['total_length_m'] / 1000:.2f} km | pump head needed {net['pump_head_m']} m")
+    for c in best.get("chains", []):
+        how = "by gravity" if c["gravity"] else "pumped on (no sharing without a booster)"
+        print(f"  Chain: Tank {c['feeder']} -> Tank {c['end']} {how}; sizes {c['before']} -> {c['after']} kL "
+              f"(end tank keeps {100 * c['keep_frac']:.0f} % of a day)")
 
     print("\nBest arrangement for each number of tanks:")
     print(f"  {'tanks':>5} {'total':>8} {'structures':>11} {'overhead':>9} {'distribution':>13}")
@@ -350,11 +354,88 @@ def network_for(best):
     for i, g in enumerate(sorted(best["groups"], key=lambda g: g["zones"]), 1):
         tanks.append({"name": f"Tank {i}", "lat": g["lat"], "lon": g["lon"], "ground_m": g["ground_m"],
                       "demand_kl_day": g["need_kl"] / STORAGE_FRACTION,
-                      "top_level_m": g["ground_m"] + g["staging_m"] + g["design"]["height"]})
+                      "top_level_m": g["ground_m"] + g["staging_m"] + g["design"]["height"],
+                      "bottom_level_m": g["ground_m"] + g["staging_m"]})      # lowest water level, on the safe side
     net = supply_network(SOURCES[0], tanks)
     net["hours"] = PUMPING_HOURS
     net["source"] = SOURCES[0]
     return net
+
+
+# ------------------------------------------------------------------ tanks in a chain: sharing storage
+# When tank B feeds tank C by gravity all day (hydraulics.supply_network), C does not have to hold its
+# whole one-third-day storage itself: B keeps refilling it. C must still hold enough to balance its own
+# hourly peaks against a steady inflow; the rest of C's storage can be held in B instead. The planner tries
+# several splits and keeps the cheapest. The total storage of the chain never goes down.
+FED_TANK_MIN_FRACTION = 0.20     # least storage an end tank keeps, as a fraction of its daily demand
+                                 # (balancing a steady 24-hour inflow against the daily demand pattern;
+                                 # an assumption to confirm with a mass-curve check for the real demand)
+SPLIT_STEPS = [1.0 / 3.0, 0.31, 0.29, 0.27, 0.25, 0.23, 0.20]   # fractions of a day the end tank may keep
+SHARE_TOP = 10                   # how many of the cheapest arrangements are re-checked with sharing
+
+
+def _cap(need):
+    return next((c for c in STANDARD_CAPACITIES_KL if c >= need - 1e-9), None)
+
+
+def share_storage(arr):
+    """Return a copy of an arrangement with storage shared along gravity chains (if that is cheaper),
+    plus a plain-words account of every chain in arr["chains"]."""
+    a = dict(arr)
+    groups = [dict(g) for g in sorted(arr["groups"], key=lambda g: g["zones"])]
+    a["groups"] = groups
+    a["chains"] = []
+    net = network_for(a)
+    if not net:
+        return a
+    links = net["links"]
+    fed = [l for l in links if l["gravity"]]
+    demand = [g["need_kl"] / STORAGE_FRACTION for g in groups]
+    import itertools
+    steps = [s for s in SPLIT_STEPS if s >= FED_TANK_MIN_FRACTION - 1e-9]
+    if len(fed) > 3:                                  # keep the search small for long chains
+        steps = [steps[0], steps[len(steps) // 2], steps[-1]]
+    best_combo, best_cost = None, None
+    for combo in itertools.product(steps, repeat=len(fed)):
+        need = [g["need_kl"] for g in groups]
+        for l, keep in zip(fed, combo):
+            moved = (STORAGE_FRACTION - keep) * demand[l["end"]]
+            need[l["end"]] -= moved
+            need[l["feeder"]] += moved
+        caps = [_cap(x) for x in need]
+        if None in caps:
+            continue
+        cost = sum(design_tank(c, g["staging_m"], *g["site_args"])["cost"] for c, g in zip(caps, groups))
+        if best_cost is None or cost < best_cost - 1e-9:
+            best_combo, best_cost, best_caps, best_need = combo, cost, caps, need
+    before = [g["capacity_kl"] for g in groups]
+    if best_combo is not None and best_caps != before:
+        for g, c, x in zip(groups, best_caps, best_need):
+            if abs(x - g["need_kl"]) > 0.5:
+                g["need_kl_shared"] = x
+            if c != g["capacity_kl"]:
+                g["capacity_kl"] = c
+                g["design"] = design_tank(c, g["staging_m"], *g["site_args"])
+                g["tank_cost"] = g["design"]["cost"]
+        a["tank_cost"] = sum(g["tank_cost"] for g in groups)
+    keep_of = dict(zip([l["end"] for l in fed], best_combo or ()))
+    for l in links:
+        e, f = l["end"], l["feeder"]
+        a["chains"].append({
+            "feeder": f + 1, "end": e + 1, "gravity": l["gravity"], "feeder_low_m": l["feeder_low_m"],
+            "end_top_m": l["end_top_m"], "friction_m": l["friction_m"], "spare_m": l["spare_m"],
+            "keep_frac": keep_of.get(e, STORAGE_FRACTION),
+            "before": (before[f], before[e]), "after": (groups[f]["capacity_kl"], groups[e]["capacity_kl"])})
+    a["saving"] = arr["tank_cost"] - a["tank_cost"]
+    return a
+
+
+def with_sharing(arrangements):
+    """Re-check the cheapest arrangements with storage shared along gravity chains."""
+    if not SOURCES or not arrangements:
+        return arrangements
+    ranked = sorted(arrangements, key=total)
+    return [share_storage(x) for x in ranked[:SHARE_TOP]] + ranked[SHARE_TOP:]
 
 
 def save_outputs(zones, best):
@@ -380,7 +461,7 @@ if __name__ == "__main__":
     path = sys.argv[1] if len(sys.argv) > 1 else "zones_demo.csv"
     t0 = time.time()
     zones = load_zones(path)
-    arrangements = plan(zones)
+    arrangements = with_sharing(plan(zones))
     best = report(zones, arrangements)
     if best:
         save_outputs(zones, best)

@@ -4,10 +4,11 @@
 <section class="center-page">
   <h1>No project yet</h1>
   {% if 'start' in can %}
-  <p class="sub" style="margin:20px auto 32px">Start a project and the optimiser picks a balanced baseline plan for the default site (500 kL, 16 m staging).</p>
+  <p class="sub" style="margin:20px auto 18px">The usual way: draw the area on the <a href="{{ url_for('map_page') }}">Map</a>, plan the tanks, press <b>Design this tank</b>, open <b>Details and 3D</b> for the option you choose, and press <b>Start a construction project with this design</b>.</p>
+  <p class="sub" style="margin:0 auto 32px">Or start a quick demonstration project with the default site (500 kL, 16 m staging):</p>
   <form method="post" action="{{ url_for('start_project') }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <button class="btn primary" type="submit">Start the project</button>
+    <button class="btn primary" type="submit">Start a demonstration project</button>
   </form>
   {% else %}
   <p class="sub" style="margin:20px auto">The Project Manager has not started this project yet. Check back once they have.</p>

@@ -1,68 +1,117 @@
 {% extends "base.html" %}
-{% block title %}Regional · Intze Tank Platform{% endblock %}
+{% block title %}Plan · Intze Tank Platform{% endblock %}
 {% block content %}
 <section>
-  <h2>Regional planner</h2>
-  <p class="sub">Give the villages or zones of an area and the water source. The planner forecasts demand, sizes storage at one third of daily demand, tries every way of grouping the zones into tanks, works out the staging height each tank needs from the ground levels, designs each tank with the real engine, and joins the tanks to the source with the shortest pipe network. Wind speed and seismic zone left blank are taken from the IS code town lists; a soil type left without a bearing value gets a typical value. The zones below are demonstration data, not a real district.</p>
-  <form class="card" method="post" action="{{ url_for('regional') }}">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <div class="field"><label for="zones">Zones (CSV, at most 8). Columns: name, kind (source or blank), lat, lon, population (or area_km2 + density_per_km2, or polygon), ground_m (ground level), soil_type or soil_bearing_kpa, storeys (1-3), lpcd, growth_rate_pct; optional wind_speed_m_s, seismic_zone_factor. Soil types: {{ soil_types|join(', ') }}.</label>
-      <textarea id="zones" name="zones" rows="9" spellcheck="false">{{ text }}</textarea></div>
-    <button class="btn primary" type="submit">Plan the tanks</button>
-  </form>
+  <h2>Plan the tanks</h2>
+  <p class="sub">The planner forecasts each zone's demand, sizes storage at one third of a day's demand, tries every way of grouping the zones into tanks, works out the staging height each tank needs from the ground levels, designs each tank with the real engine, and joins the tanks to the source with the shortest pipe network. It then picks the cheapest arrangement.</p>
+  {% if demo %}<div class="flash">These are demonstration zones, not a real place. Draw your own area on the <a href="{{ url_for('map_page') }}">Map</a>, or type zones in the text box below.</div>
+  {% elif from_map %}<p class="note">Zones from your <a href="{{ url_for('map_page') }}">Map</a>. To change a zone, change it there; the plan is redone when you press Plan the tanks.</p>{% endif %}
+  {% if not result %}{% include "_zones_form.html" %}{% endif %}
 </section>
 
 {% if result %}
 <section>
   <h2>Cheapest arrangement: {{ result.best.k }} tank{{ 's' if result.best.k > 1 }}</h2>
-  <p class="sub">Total relative cost {{ '%.0f'|format(result.total) }} (tank structures {{ '%.0f'|format(result.best.tank_cost) }} + site overhead {{ '%.0f'|format(result.overhead * result.best.k) }} + distribution proxy {{ '%.0f'|format(result.best.dist_cost) }}). Design year +{{ result.years }} years, storage {{ '%.2f'|format(result.frac) }} × daily demand, service radius {{ result.radius }} km.</p>
-  <div class="card" style="padding:8px">{{ result.map_svg|safe }}</div>
+  <p class="sub">Total cost {{ result.total|rs }} (tank structures {{ result.best.tank_cost|rs }} + site overhead {{ (result.overhead * result.best.k)|rs }} + distribution proxy {{ result.best.dist_cost|rs }}). Design year +{{ result.years }} years, storage {{ '%.2f'|format(result.frac) }} × daily demand, service radius {{ result.radius }} km.</p>
+  <div class="card" style="padding:8px;display:flex;justify-content:center;background:#fff">{{ result.map_svg|safe }}</div>
+  <div class="card" style="margin-top:14px;border-color:var(--accent)">
+    <h3 style="margin-bottom:6px">Recommended design for the whole area</h3>
+    <p class="note" style="margin-bottom:8px">For every tank, all combinations of 6–12 columns, M30–M40 and tank shapes were designed; this is the best balance of cost and column load for each. The engineer can change any tank in the area design report.</p>
+    <table class="kv">
+      {% for t in result.tanks %}<tr><td>Tank {{ t.no }} ({{ t.serves }}), {{ t.cap }} kL</td><td>{% if t.rec %}{{ t.rec.pick.num_columns }} columns, M{{ t.rec.pick.grade }}, H/D {{ t.rec.pick.hd_ratio }} · Ø{{ '%.1f'|format(t.rec.pick.diameter_m) }} m, {{ '%.1f'|format(t.rec.pick.total_height_m) }} m tall · {{ t.rec.pick.cost|rs }}{% else %}no design passes every check{% endif %}</td></tr>{% endfor %}
+    </table>
+    <div class="actions" style="margin-bottom:0"><a class="btn primary" href="{{ url_for('area_design') }}">Open the area design report (all tanks in 3D)</a></div>
+  </div>
   {% for t in result.tanks %}
   <div class="card opt" style="margin-top:14px">
     <div>
       <h3>Tank {{ t.no }}: {{ t.cap }} kL <em>serves {{ t.serves }}</em></h3>
-      <p>Needs {{ '%.0f'|format(t.need) }} kL · ground level {{ '%.1f'|format(t.ground) }} m · staging {{ t.staging }} m (needed {{ '%.1f'|format(t.staging_need) }} m to reach {{ t.governs }} with its residual head) · farthest zone {{ '%.2f'|format(t.far) }} km</p>
+      <p class="note">{{ t.role }}</p>
+      <p>Needs {{ '%.0f'|format(t.need) }} kL for its own zone{% if t.held %}; holds {{ '%.0f'|format(t.held) }} kL with the storage shared along its chain{% endif %} · ground level {{ '%.1f'|format(t.ground) }} m · staging {{ t.staging }} m (needed {{ '%.1f'|format(t.staging_need) }} m to reach {{ t.governs }} with its residual head) · {% if t.far < 0.05 %}tank stands in its own zone{% else %}farthest zone served {{ '%.2f'|format(t.far) }} km away{% endif %}</p>
       <p class="note">{% for h in t.hyd %}To {{ h.zone }}: {{ h.length_m }} m of {{ h.dia_mm }} mm pipe at {{ h.peak_lps }} L/s peak, friction {{ h.friction_m }} m + rise {{ h.rise_m }} m + residual {{ '%.0f'|format(h.residual_m) }} m = {{ h.need_m }} m{% if not loop.last %} · {% endif %}{% endfor %}</p>
-      <p>{{ t.d.n }} columns, M{{ t.d.grade }}, column dia {{ '%.0f'|format(t.d.col_dia) }} mm, tank dia {{ '%.1f'|format(t.d.diameter) }} m, {{ t.d.foundation|replace('_', ' ') }}, extra load {{ '%.0f'|format(t.d.axial) }} kN per column ({{ t.d.case }} governs), concrete {{ '%.0f'|format(t.d.volume) }} m³{% if t.d.slender_warn %} · <b>no column size passed all checks</b>{% endif %}</p>
+      <p><span class="note">Planner's balanced design, used to cost the plan (between cheapest and lowest column load, H/D {{ hd }}):</span> {{ t.d.n }} columns, M{{ t.d.grade }}, column dia {{ '%.0f'|format(t.d.col_dia) }} mm, tank dia {{ '%.1f'|format(t.d.diameter) }} m, {{ t.d.foundation|replace('_', ' ') }}, extra load {{ '%.0f'|format(t.d.axial) }} kN per column ({{ t.d.case }} governs), concrete {{ '%.0f'|format(t.d.volume) }} m³{% if t.d.slender_warn %} · <b>no column size passed all checks</b>{% endif %}</p>
+      <p class="note">Site for this tank: soil {{ t.site.soil_bearing_kpa }} kPa, wind {{ '%.0f'|format(t.site.wind_speed_m_s) }} m/s, seismic factor {{ t.site.seismic_zone_factor }}, {{ t.site.seismic_soil_type }} soil</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <a class="btn primary" href="{{ url_for('design', run=1, tank=t.no, serves=t.serves, **t.site) }}">Design this tank</a>
+      <a class="btn" href="{{ url_for('design_detail', num_columns=t.d.n, grade=t.d.grade, hd_ratio=hd, **t.site) }}">Quick look in 3D</a>
     </div>
   </div>
   {% endfor %}
 </section>
 
+{% set chains = result.best.chains or [] %}
+{% if chains %}
+<section>
+  <h2>Tanks in a chain</h2>
+  <p class="sub">Every tank here is an elevated service reservoir (ESR) for its own zone. When the water for one tank passes through another, the first one also works as a <b>feeder</b> for it (the job a master balancing reservoir does). If the feeder stands high enough, it can keep the end tank topped up by gravity all day, and part of the end tank's storage can be held in the feeder instead. The planner tried keeping {{ '%.0f'|format(100 * 0.20) }}–33 % of a day's demand in the end tank and kept the cheapest split.{% if result.best.saving and result.best.saving > 0.01 %} Saving on the tank structures: <b>{{ result.best.saving|rs }}</b>.{% endif %}</p>
+  {% for c in chains %}{% set tf = result.tanks[c.feeder - 1] %}{% set te = result.tanks[c.end - 1] %}
+  <div class="card" style="margin-top:12px">
+    <h3 style="margin-bottom:8px">Source → Tank {{ c.feeder }} ({{ tf.serves }}) → Tank {{ c.end }} ({{ te.serves }})
+      <em>{% if c.gravity %}gravity{% else %}pumped on{% endif %}</em></h3>
+    {% if c.gravity %}
+    <p>Tank {{ c.feeder }}'s lowest water level ({{ c.feeder_low_m }} m) less {{ c.friction_m }} m of pipe friction at a steady all-day flow is {{ c.spare_m }} m above Tank {{ c.end }}'s top water level ({{ c.end_top_m }} m), so Tank {{ c.feeder }} feeds Tank {{ c.end }} by gravity, and the pump at the source only has to fill Tank {{ c.feeder }}.</p>
+      {% if c.after != c.before %}
+    <p>Tank {{ c.end }} keeps {{ '%.0f'|format(100 * c.keep_frac) }} % of a day's demand to cover its own peak hours; the rest of its storage is held in Tank {{ c.feeder }}. Sizes: Tank {{ c.feeder }} {% if c.after[0] == c.before[0] %}stays <b>{{ c.after[0] }} kL</b> (it had room to spare){% else %}{{ c.before[0] }} → <b>{{ c.after[0] }} kL</b>{% endif %}, Tank {{ c.end }} {{ c.before[1] }} → <b>{{ c.after[1] }} kL</b>. The total storage of the chain does not go down.</p>
+      {% else %}
+    <p>Sharing the storage was checked, but keeping each tank's own storage is cheapest here (with the standard tank sizes, a bigger Tank {{ c.feeder }} costs more than a smaller Tank {{ c.end }} saves).</p>
+      {% endif %}
+    {% else %}
+    <p>Tank {{ c.end }}'s top water level ({{ c.end_top_m }} m) is higher than what Tank {{ c.feeder }} can give by gravity ({{ c.feeder_low_m }} m less {{ c.friction_m }} m of friction), so the water is pumped on past Tank {{ c.feeder }}, and Tank {{ c.end }} keeps its full one-third-day storage. Sharing storage here would need a booster pump at Tank {{ c.feeder }}.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
 {% if result.net %}
 <section>
   <div class="card">
-    <h3 style="margin-bottom:14px">Pumping mains from {{ result.net.source.name }} (shortest network: minimum spanning tree)</h3>
+    <h3 style="margin-bottom:14px">Mains from {{ result.net.source.name }} (shortest network: minimum spanning tree)</h3>
     <table class="kv">
-      <tr><td><b>from → to</b></td><td><b>length</b></td><td><b>pipe</b></td><td><b>flow</b></td><td><b>velocity</b></td><td><b>friction</b></td></tr>
-      {% for p in result.net.pipes %}<tr><td>{{ p['from'] }} → {{ p['to'] }}</td><td>{{ p.length_m }} m</td><td>{{ p.dia_mm }} mm</td><td>{{ p.flow_lps }} L/s</td><td>{{ p.velocity }} m/s</td><td>{{ p.friction_m }} m</td></tr>{% endfor %}
+      <tr><td><b>from → to</b></td><td><b>type</b></td><td><b>length</b></td><td><b>pipe</b></td><td><b>flow</b></td><td><b>velocity</b></td><td><b>friction</b></td></tr>
+      {% for p in result.net.pipes %}<tr><td>{{ p['from'] }} → {{ p['to'] }}</td><td>{{ 'gravity, all day' if p.kind == 'gravity' else 'pumped' }}</td><td>{{ p.length_m }} m</td><td>{{ p.dia_mm }} mm</td><td>{{ p.flow_lps }} L/s</td><td>{{ p.velocity }} m/s</td><td>{{ p.friction_m }} m</td></tr>{% endfor %}
     </table>
-    <p class="note" style="margin-top:10px">Total pipe {{ '%.2f'|format(result.net.total_length_m / 1000) }} km · pump head needed {{ result.net.pump_head_m }} m · tanks filled in {{ '%.0f'|format(result.net.hours) }} hours a day · Hazen-Williams C = 130, route length = 1.2 × straight line.</p>
+    <p class="note" style="margin-top:10px">Total pipe {{ '%.2f'|format(result.net.total_length_m / 1000) }} km · pump head needed at the source {{ result.net.pump_head_m }} m{% if result.net.boosted %} (plus a booster pump for {{ result.net.boosted|join(', ') }}){% endif %} · tanks filled in {{ '%.0f'|format(result.net.hours) }} hours a day · Hazen-Williams C = 130, route length = 1.2 × straight line.</p>
   </div>
 </section>
 {% endif %}
 
-<section class="grid g2">
+<section>
   <div class="card">
     <h3 style="margin-bottom:14px">Zones and demand</h3>
     <table class="kv">
-      <tr><td><b>zone</b></td><td><b>design pop.</b></td><td><b>kL/day</b></td><td><b>storage kL</b></td><td><b>site</b></td></tr>
-      {% for z in result.zones %}<tr><td>{{ z.name }}</td><td>{{ '{:,.0f}'.format(z.design_pop) }}</td><td>{{ '{:,.0f}'.format(z.demand_kl_day) }}</td><td>{{ '{:,.0f}'.format(z.storage_kl) }}</td><td>wind {{ '%.0f'|format(z.wind) }} m/s · Z {{ z.seismic }} · soil {{ '%.0f'|format(z.soil) }} kPa</td></tr>{% endfor %}
+      <tr><td><b>zone</b></td><td><b>design population</b></td><td><b>demand kL/day</b></td><td><b>storage kL</b></td><td><b>wind</b></td><td><b>seismic Z</b></td><td><b>soil</b></td></tr>
+      {% for z in result.zones %}<tr><td>{{ z.name }}</td><td>{{ '{:,.0f}'.format(z.design_pop) }}</td><td>{{ '{:,.0f}'.format(z.demand_kl_day) }}</td><td>{{ '{:,.0f}'.format(z.storage_kl) }}</td><td>{{ '%.0f'|format(z.wind) }} m/s</td><td>{{ z.seismic }}</td><td>{{ '%.0f'|format(z.soil) }} kPa</td></tr>{% endfor %}
     </table>
+    <details class="more"><summary>Where these numbers come from</summary>
     {% for z in result.zones %}{% for n in z.notes %}<p class="note">{{ z.name }}: {{ n }}</p>{% endfor %}{% endfor %}
+    </details>
   </div>
+</section>
+
+<section class="grid g2" style="margin-top:16px">
   <div class="card">
     <h3 style="margin-bottom:14px">Best for each number of tanks</h3>
     <table class="kv">
       <tr><td><b>tanks</b></td><td><b>total</b></td><td><b>structures</b></td><td><b>overhead</b></td></tr>
-      {% for r in result.by_k %}<tr><td>{{ r.k }}{% if r.best %} ← cheapest{% endif %}</td><td>{{ '%.0f'|format(r.total) }}</td><td>{{ '%.0f'|format(r.tank) }}</td><td>{{ '%.0f'|format(r.oh) }}</td></tr>{% endfor %}
+      {% for r in result.by_k %}<tr><td>{{ r.k }}{% if r.best %} ← cheapest{% endif %}</td><td>{{ r.total|rs }}</td><td>{{ r.tank|rs }}</td><td>{{ r.oh|rs }}</td></tr>{% endfor %}
     </table>
-    <h3 style="margin:22px 0 10px">How much the answer depends on site overhead</h3>
-    <p class="note">Overhead is an illustrative number. If the cheapest tank count changes as it changes, the answer is not robust.</p>
+    {% if result.by_k|length == 1 %}<p class="note" style="margin-top:10px">Only one arrangement is possible: sharing a tank would need a zone farther than the {{ result.radius }} km service radius from it, or a tank bigger than the largest size allowed.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h3 style="margin-bottom:6px">Does the answer depend on site overhead?</h3>
+    <p class="note" style="margin-bottom:10px">Overhead per tank site is an estimate. If the cheapest number of tanks changes as it changes, the answer is not robust.</p>
     <table class="kv">
-      {% for s in result.sens %}<tr><td>overhead {{ s.oh }}</td><td>{{ s.k }} tank{{ 's' if s.k > 1 }}, total {{ '%.0f'|format(s.total) }}</td></tr>{% endfor %}
+      {% for s in result.sens %}<tr><td>overhead {{ s.oh|rs }} per site</td><td>{{ s.k }} tank{{ 's' if s.k > 1 }}, total {{ s.total|rs }}</td></tr>{% endfor %}
     </table>
   </div>
+</section>
+
+<section style="margin-top:32px">
+  <details class="more"><summary>Change the zones as text (without the map)</summary>
+  {% include "_zones_form.html" %}
+  </details>
 </section>
 {% endif %}
 {% endblock %}

@@ -18,6 +18,16 @@
 </section>
 
 <section>
+  <h2>The tank as it stands today</h2>
+  <p class="sub">Solid grey: built. Amber: being built now (columns and wall drawn up to the height reached). Faint: not built yet. Drag to rotate, scroll to zoom, double-click to hide or show the measurements.</p>
+  <div class="card" style="padding:8px">
+    <canvas id="progress3d" class="plot3d" style="height:460px" role="img" aria-label="3D view of construction progress"></canvas>
+  </div>
+  <script src="{{ url_for('static', filename='tank3d.js') }}"></script>
+  <script>window.addEventListener('load', function () { TankViewer(document.getElementById('progress3d'), {{ progress_scene|safe }}); });</script>
+</section>
+
+<section>
   <h2>Stages</h2>
   <p class="sub">Where each part of the tank stands. A grade is locked the moment a stage starts, so later advice never changes what is already built.</p>
   <div class="grid g3">
@@ -42,7 +52,8 @@
       <div><dt>Basic wind speed</dt><dd>{{ st.site.wind_speed_m_s }} m/s</dd></div>
       <div><dt>Soil bearing</dt><dd>{{ '%.0f'|format(st.site.soil_bearing_kpa) }} kPa</dd></div>
       <div><dt>Capacity</dt><dd>{{ '{:,.0f}'.format(st.site.capacity_liters / 1000) }} kL</dd></div>
-      <div><dt>Cost cap</dt><dd>{{ st.max_cost if st.max_cost else 'none' }}</dd></div>
+      <div><dt>Spent so far</dt><dd>{{ spent|rs }}</dd></div>
+      <div><dt>Cost cap</dt><dd>{{ '₹{:,.0f}'.format(st.max_cost) if st.max_cost else 'none' }}</dd></div>
     </dl>
   </div>
   <div class="card">

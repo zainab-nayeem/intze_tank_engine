@@ -1,0 +1,12 @@
+{% if path %}
+<nav class="card steps" aria-label="Project steps">
+  <b style="font-weight:500">Your project:</b>
+  <a href="{{ url_for('map_page') }}" class="{{ 'done' if path.zones }}">1. Area — {% if path.zones %}{{ path.zones }} zone{{ 's' if path.zones != 1 }} drawn{% else %}not drawn yet{% endif %}</a>
+  <span aria-hidden="true">→</span>
+  <a href="{{ url_for('regional') }}" class="{{ 'done' if path.plan }}">2. Plan — {% if path.plan %}{{ path.plan.tanks }} tank{{ 's' if path.plan.tanks != 1 }}{% else %}not planned yet{% endif %}</a>
+  <span aria-hidden="true">→</span>
+  <a href="{{ url_for('design') }}" class="{{ 'done' if path.design }}">3. Design — {% if path.design %}{% if path.design.tank %}Tank {{ path.design.tank.no }}, {% endif %}{{ '%.0f'|format(path.design['values'].capacity_kl) }} kL{% else %}not designed yet{% endif %}</a>
+  <span aria-hidden="true">→</span>
+  <a href="{{ url_for('overview') }}" class="{{ 'done' if path.built }}">4. Construction — {% if path.built %}{{ '%.0f'|format(path.built.pct) }}% built ({{ path.built.plan.num_columns }} columns, M{{ path.built.plan.grade }}){% else %}not started{% endif %}</a>
+</nav>
+{% endif %}

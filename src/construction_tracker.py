@@ -33,6 +33,7 @@ Everything uses the real engineering engine -- no surrogate -- because
 at most 4 x 5 x 8 = 160 designs exist, so exact evaluation takes about a second.
 """
 
+import codes
 import json
 import math
 import os
@@ -41,11 +42,11 @@ from datetime import datetime
 
 from models import DesignInputs
 from intze_design_engine import design_intze_tank
-from cost_model import GRADE_COST_FACTOR, STEEL_COST_PER_KG_RELATIVE
+import cost_model as cm
 from optimizer import HD_OPTIONS
 
 STATE_FILE = "project_state.json"
-GRADES = [20, 25, 30, 35, 40]
+GRADES = list(codes.ALLOWED_GRADES)   # IS 3370 (Part 1):2009: at least M30 for a tank
 COLUMN_OPTIONS = [6, 8, 10, 12]
 
 # Weight of each stage in "% complete" (assumption -- editable).
@@ -53,6 +54,8 @@ STAGE_WEIGHTS = {
     "foundation": 0.15, "staging": 0.25, "container_bottom": 0.20,
     "wall": 0.20, "top_dome": 0.10, "finishing": 0.10,
 }
+STAGE_NAMES = {"foundation": "Foundation", "staging": "Staging columns", "container_bottom": "Tank bottom",
+               "wall": "Cylindrical wall", "top_dome": "Top dome", "finishing": "Finishing"}
 # Stages that cast concrete we can quantify from the engine.
 CONCRETE_STAGES = ["foundation", "staging", "container_bottom", "wall", "top_dome"]
 
@@ -91,12 +94,12 @@ def plan_design(st, plan=None):
 
 
 def _factor(grade):
-    return GRADE_COST_FACTOR.get(int(grade), 1.0)
+    return cm.GRADE_COST_FACTOR.get(int(grade), 1.0)
 
 
 def _m3_cost(volume, grade, steel_per_m3):
     """Relative cost of cast concrete with its steel (same units as cost_model.py)."""
-    return volume * (_factor(grade) + steel_per_m3 * STEEL_COST_PER_KG_RELATIVE)
+    return volume * (_factor(grade) + steel_per_m3 * cm.STEEL_COST_PER_KG_RELATIVE)
 
 
 def _steel_rate(out):
@@ -107,8 +110,10 @@ def cost_spent(st):
     """Relative cost of the work already cast (concrete with its steel)."""
     _, out = plan_design(st)
     rate = _steel_rate(out)
+    n = (st.get("built") or st["plan"])["num_columns"]
     return sum(_m3_cost(st["stage_volume_m3"][s] * st["progress"][s] / 100, st["stage_grade"][s], rate)
-               for s in CONCRETE_STAGES if s in st["stage_grade"])
+               for s in CONCRETE_STAGES if s in st["stage_grade"]) \
+        + n * cm.PER_COLUMN_OVERHEAD_RELATIVE * st["progress"]["staging"] / 100.0
 
 
 # ------------------------------------------------------------------ state
@@ -131,7 +136,9 @@ def new_state(site=None):
         "stage_grade": {}, "stage_volume_m3": {},
         "built": {},            # as-built column data, set when staging starts
         "stock_m3": {},         # grade -> m3 available (absent = unlimited)
-        "max_cost": None,
+        "max_cost": None,       # cost cap in rupees (cost to complete)
+        "cap_in_rupees": True,
+        "report": {},           # what the engineer reported from site, in site terms
         "last_options": [],
         "log": [],
     }
@@ -145,7 +152,12 @@ def load_state():
         print("No project yet. Run:  python construction_tracker.py init")
         sys.exit(1)
     with open(STATE_FILE) as f:
-        return json.load(f)
+        st = json.load(f)
+    if st.get("max_cost") is not None and not st.get("cap_in_rupees"):     # older projects kept the cap in M20 units
+        st["max_cost"] = cm.rupees(st["max_cost"])
+    st["cap_in_rupees"] = True
+    st.setdefault("report", {})
+    return st
 
 
 def save_state(st):
@@ -171,7 +183,8 @@ def set_progress(st, stage, pct):
         print(f"Unknown stage '{stage}'. Stages: {', '.join(STAGE_WEIGHTS)}")
         return
     pct = max(0.0, min(100.0, float(pct)))
-    first_start = st["progress"][stage] == 0 and pct > 0
+    before = st["progress"][stage]
+    first_start = before == 0 and pct > 0
     st["progress"][stage] = pct
     if first_start:
         n, g = st["plan"]["num_columns"], st["plan"]["grade"]
@@ -191,9 +204,85 @@ def set_progress(st, stage, pct):
                 st["built"] = {"num_columns": n, "grade": g, "hd_ratio": st["plan"].get("hd_ratio", 0.4),
                                "column_dia_mm": out.staging_column_diameter_mm,
                                "staging_height_m": st["site"]["staging_height_m"]}
-        log(st, "progress", f"Stage '{stage}' started at M{g}, {n} columns plan -- "
-                            f"grade and dimensions for this stage are now LOCKED.")
-    log(st, "progress", f"{stage} set to {pct:.0f}%. Overall project: {overall_progress(st):.0f}% complete.")
+        log(st, "progress", f"{STAGE_NAMES[stage]} started in M{g} ({n} columns plan): "
+                            f"its grade and sizes are now locked.")
+    log(st, "progress", f"{STAGE_NAMES[stage]} {pct:.0f}% done. Whole project {overall_progress(st):.0f}% done.")
+    # concrete used since the last report comes out of the store by itself
+    if stage in st["stage_volume_m3"] and pct > before:
+        g = str(st["stage_grade"][stage])
+        used = st["stage_volume_m3"][stage] * (pct - before) / 100
+        if st["stock_m3"].get(g) is not None:
+            st["stock_m3"][g] = round(max(0.0, st["stock_m3"][g] - used), 2)
+            log(st, "stock", f"{used:.1f} m³ of M{g} used for {STAGE_NAMES[stage].lower()}; M{g} left in store: {st['stock_m3'][g]:.1f} m³.")
+
+
+# ------------------------------------------------------------------ site report -> progress
+# The engineer reports what is physically done, the way it is written in a daily progress
+# report; the percentages are worked out here.
+PART_ITEMS = {
+    "container_bottom": [("girder", "Bottom ring girder", 0.30), ("cone", "Conical wall", 0.30),
+                         ("bottom_dome", "Bottom dome", 0.30), ("ring_beam", "Ring beam", 0.10)],
+    "top_dome": [("top_ring", "Top ring beam", 0.30), ("top_dome", "Top dome", 0.70)],
+    "finishing": [("plaster", "Inside waterproof plaster", 0.25), ("pipes", "Inlet, outlet, overflow pipes and valves", 0.25),
+                  ("ladder", "Ladder, railing, lightning conductor", 0.25), ("leak_test", "Water-tightness test passed (IS 3370)", 0.25)],
+}
+# names of 3D parts that a ticked item makes solid
+PART_3D = {"girder": "Bottom ring girder", "cone": "Conical wall", "bottom_dome": "Bottom dome",
+           "ring_beam": "Ring beam", "top_dome": "Top dome"}
+
+
+def site_measures(st):
+    """What the engineer can report for each stage, with today's plan sizes."""
+    inputs, out = plan_design(st)
+    vol = st["stage_volume_m3"].get("foundation") or stage_volumes(inputs, out)["foundation"]
+    return {"foundation_m3": round(vol, 1), "storeys": int(out.staging_num_bracing_tiers),
+            "wall_m": round(out.cylindrical_wall_height_m, 2)}
+
+
+def report_to_progress(st, rep):
+    """Turn a site report into % per stage. rep keys: foundation_m3, storeys_done, wall_m,
+    and a list 'done' of ticked items."""
+    m = site_measures(st)
+    done = set(rep.get("done", []))
+    pct = {
+        "foundation": 100 * min(float(rep.get("foundation_m3") or 0) / max(m["foundation_m3"], 1e-9), 1),
+        "staging": 100 * min(int(rep.get("storeys_done") or 0) / max(m["storeys"], 1), 1),
+        "wall": 100 * min(float(rep.get("wall_m") or 0) / max(m["wall_m"], 1e-9), 1),
+    }
+    for stage, items in PART_ITEMS.items():
+        pct[stage] = 100 * sum(w for key, _, w in items if key in done)
+    return {s: round(v, 1) for s, v in pct.items()}
+
+
+def record_site_report(st, rep):
+    """Save the report and update every stage that moved. Returns the stages that changed."""
+    new = report_to_progress(st, rep)
+    st["report"] = {"foundation_m3": float(rep.get("foundation_m3") or 0), "storeys_done": int(rep.get("storeys_done") or 0),
+                    "wall_m": float(rep.get("wall_m") or 0), "done": sorted(set(rep.get("done", [])))}
+    changed = []
+    for stage in STAGE_WEIGHTS:                       # in building order, so the locks happen in order
+        if abs(new[stage] - st["progress"][stage]) > 0.05:
+            set_progress(st, stage, new[stage])
+            changed.append(stage)
+    return changed
+
+
+def current_report(st):
+    """The last site report; for a project whose progress was entered as % (older projects),
+    the equivalent report is worked out so the form starts from what is already recorded."""
+    if st.get("report"):
+        return st["report"]
+    m = site_measures(st)
+    p = st["progress"]
+    done = [key for stage, items in PART_ITEMS.items() for key, _, _ in items if p[stage] >= 100]
+    return {"foundation_m3": round(m["foundation_m3"] * p["foundation"] / 100, 1),
+            "storeys_done": int(round(m["storeys"] * p["staging"] / 100)),
+            "wall_m": round(m["wall_m"] * p["wall"] / 100, 2), "done": done}
+
+
+def done_parts(st):
+    """3D parts the engineer has ticked as finished."""
+    return [PART_3D[k] for k in st.get("report", {}).get("done", []) if k in PART_3D]
 
 
 def set_stock(st, grade, m3):
@@ -203,7 +292,7 @@ def set_stock(st, grade, m3):
         log(st, "stock", f"M{g} stock set to unlimited.")
     else:
         st["stock_m3"][g] = float(m3)
-        log(st, "stock", f"M{g} concrete available: {float(m3):.1f} m3.")
+        log(st, "stock", f"M{g} concrete in store: {float(m3):.1f} m³.")
 
 
 def set_demand(st, capacity_kl):
@@ -249,16 +338,29 @@ def _need_by_grade(st, n, grade_for_free, hd):
     inputs, out = _design(st["site"], n, grade_for_free, hd, st.get("geometry"))
     free_vol = stage_volumes(inputs, out)
     rate = _steel_rate(out)
+    left = {int(k): v for k, v in st["stock_m3"].items() if v is not None}   # store, used up as we go
     for s in CONCRETE_STAGES:
         p = st["progress"][s] / 100.0
+        parts = []
         if s in st["stage_grade"]:                       # started: locked grade & volume
             g, v = st["stage_grade"][s], st["stage_volume_m3"][s] * (1 - p)
             if v > 0 and grade_for_free != g and can_finish_with(st, s, grade_for_free, n, hd):
-                g = grade_for_free                       # the rest of this stage in another grade
+                # use what is left of the started grade first, then switch to the new grade
+                keep = v if g not in left else min(v, left[g])
+                parts = [(g, keep), (grade_for_free, v - keep)]
+            else:
+                parts = [(g, v)]
         else:                                            # not started: free to choose
-            g, v = grade_for_free, free_vol[s]
-        need[g] = need.get(g, 0.0) + v
-        cost += _m3_cost(v, g, rate)
+            parts = [(grade_for_free, free_vol[s])]
+        for g, v in parts:
+            if v <= 1e-9:
+                continue
+            if g in left:
+                left[g] = max(0.0, left[g] - v)
+            need[g] = need.get(g, 0.0) + v
+            cost += _m3_cost(v, g, rate)
+    # formwork, pits and joints of the columns still to be cast (same allowance as the design page)
+    cost += n * cm.PER_COLUMN_OVERHEAD_RELATIVE * (1 - st["progress"]["staging"] / 100.0)
     return need, cost, out
 
 
@@ -303,7 +405,7 @@ def analyse(st):
             if short:
                 continue
             total_cost = cost
-            if st["max_cost"] is not None and total_cost > st["max_cost"]:
+            if st["max_cost"] is not None and cm.rupees(total_cost) > st["max_cost"]:
                 continue
             changes = (0 if g == plan_g else 1) + (0 if n == plan_n else 1) + (0 if h == plan_h else 1)
             options.append({"num_columns": n, "grade": g, "hd_ratio": h, "cost_to_complete": round(total_cost, 2),
@@ -366,7 +468,7 @@ def show_status(st):
     if st["stock_m3"]:
         print("Concrete stock: " + ", ".join(f"M{g}: {v:.0f} m3" for g, v in sorted(st["stock_m3"].items())))
     if st["max_cost"]:
-        print(f"Cost cap: {st['max_cost']}")
+        print(f"Cost cap: Rs {st['max_cost']:,.0f}")
 
 
 def advise(st):
@@ -437,7 +539,13 @@ def accept(st, number):
     for s in CONCRETE_STAGES:                         # started, unfinished stages that switch grade
         if s in st["stage_grade"] and st["progress"][s] < 100 and st["stage_grade"][s] != o["grade"] \
                 and can_finish_with(st, s, o["grade"], o["num_columns"], o["hd_ratio"]):
-            log(st, "decision", f"Rest of stage '{s}' to be cast in M{o['grade']} instead of M{st['stage_grade'][s]}.")
+            old = st["stage_grade"][s]
+            left_old = st["stock_m3"].get(str(old))
+            rest = st["stage_volume_m3"][s] * (1 - st["progress"][s] / 100)
+            if left_old is None or left_old >= rest - 1e-6:
+                continue                              # enough of the started grade: finish the stage as it is
+            first = f"use the {left_old:.1f} m³ of M{old} still in store, then " if left_old else ""
+            log(st, "decision", f"{STAGE_NAMES[s]}: {first}finish in M{o['grade']} instead of M{old}" + (" (a stronger grade is always safe)." if o["grade"] > old else "."))
             if s == "staging" and st["built"]:
                 st["built"]["grade"] = min(st["built"]["grade"], o["grade"])   # check the columns with the weaker grade
             st["stage_grade"][s] = o["grade"]
@@ -463,8 +571,9 @@ def demo():
     set_progress(st, "foundation", 100)
     set_progress(st, "staging", 60)
 
-    print("\n>>> Store: only 40 m3 of M20 left until next delivery")
-    set_stock(st, 20, 40)
+    g = st["plan"]["grade"]
+    print(f"\n>>> Store: only 40 m3 of M{g} left until next delivery")
+    set_stock(st, g, 40)
     advise(st)
     accept(st, 1)
 
@@ -525,7 +634,7 @@ def main():
         set_demand(st, args[1]); show_status(st)
     elif cmd == "cap":
         st["max_cost"] = None if args[1].lower() == "none" else float(args[1])
-        log(st, "cap", f"Cost cap set to {st['max_cost']}."); show_status(st)
+        log(st, "cap", f"Cost cap set to Rs {st['max_cost']}."); show_status(st)
     elif cmd == "advise":
         advise(st)
     elif cmd == "accept":

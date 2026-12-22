@@ -181,6 +181,9 @@ function MapDraw(canvas, opts) {
     },
     undoPoint: function () { drawing.pop(); draw(); },
     removeZone: function (i) { zones.splice(i, 1); draw(); },
+    addZone: function (zn) { zones.push({ name: zn.name, points: zn.points }); draw(); },   // restore a saved zone
+    setSource: function (s) { source = s ? { name: s.name, lat: s.lat, lon: s.lon } : null; draw(); },
+    view: function () { return { lat: view.lat, lon: view.lon, zoom: view.z }; },
     zones: function () { return zones; },
     source: function () { return source; },
     redraw: draw

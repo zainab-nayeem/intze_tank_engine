@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Area design · Intze Tank Platform{% endblock %}
+{% block content %}
+<section class="printable">
+  <div class="noprint"><a class="note" href="{{ url_for('regional') }}">← back to the plan</a></div>
+  <h2>Area design: {{ rows|length }} tank{{ 's' if rows|length != 1 }}</h2>
+  <p class="sub">Every tank of the plan with its design, side by side. Each tank starts with the recommended design; the engineer can change any of them below and this report follows. {{ today }}{% if ps.source %} · water from {{ ps.source }}{% endif %}.</p>
+  <div class="actions noprint">
+    <button class="btn primary" type="button" onclick="window.print()">Print or save the report as PDF</button>
+  </div>
+
+  {% set changed = rows|selectattr('chosen_by', 'equalto', 'engineer')|list %}
+  <div class="card" style="margin-bottom:18px">
+    <h3 style="margin-bottom:6px">{% if changed %}Your design for the area{% else %}Recommended design for the area{% endif %}: {{ total|rs }}</h3>
+    <p class="note">Tank structures only (site overhead and pipes are on the Plan page).
+      {% if changed %}The recommended design would cost {{ rec_total|rs }}; your changes to {% for r in changed %}Tank {{ r.no }}{% if not loop.last %}, {% endif %}{% endfor %} make it {% if total >= rec_total %}{{ (total - rec_total)|rs }} dearer{% else %}{{ (rec_total - total)|rs }} cheaper{% endif %}.{% endif %}
+      How the recommendation is made: every combination of 6–12 columns, M30–M40 and tank shape H/D 0.3–1.0 is designed with the engine; designs that fail a check are dropped; the recommended one is the best balance between cost and the extra load on each column from wind or earthquake.</p>
+  </div>
+
+  <div class="card" style="padding:8px">
+    <canvas id="area3d" class="plot3d" style="height:540px" role="img" aria-label="3D view of all the tanks side by side"></canvas>
+  </div>
+  <p class="note noprint">All tanks drawn to the same scale, each standing on its own ground level, so you can see which is bigger, taller or wider, and which stands higher. Drag to rotate, scroll to zoom, double-click to hide or show the labels.</p>
+</section>
+
+<section class="printable">
+  <h2>How the tanks compare</h2>
+  <div class="card">
+    <table class="kv">
+      <tr><td></td>{% for r in rows %}<td><b>Tank {{ r.no }}</b><br><span class="note">{{ r.serves }}</span></td>{% endfor %}</tr>
+      <tr><td>Capacity</td>{% for r in rows %}<td>{{ '%.0f'|format(r.site.capacity_kl) }} kL</td>{% endfor %}</tr>
+      <tr><td>Design</td>{% for r in rows %}<td>{{ r.use.num_columns }} columns, M{{ r.use.grade }}, H/D {{ r.use.hd_ratio }}</td>{% endfor %}</tr>
+      <tr><td>Chosen by</td>{% for r in rows %}<td>{{ 'engineer' if r.chosen_by == 'engineer' else 'recommended' }}</td>{% endfor %}</tr>
+      <tr><td>Inside diameter</td>{% for r in rows %}<td>{{ '%.2f'|format(r.s.diameter_m) }} m</td>{% endfor %}</tr>
+      <tr><td>Tank height (cone + wall + roof)</td>{% for r in rows %}<td>{{ '%.2f'|format(r.s.tank_height_m) }} m</td>{% endfor %}</tr>
+      <tr><td>Staging</td>{% for r in rows %}<td>{{ '%.0f'|format(r.site.staging_height_m) }} m</td>{% endfor %}</tr>
+      <tr><td>Total height</td>{% for r in rows %}<td>{{ '%.1f'|format(r.s.total_height_m) }} m</td>{% endfor %}</tr>
+      <tr><td>Ground level</td>{% for r in rows %}<td>{{ '%.1f'|format(r.ground_m) }} m</td>{% endfor %}</tr>
+      <tr><td>Column diameter</td>{% for r in rows %}<td>{{ '%.0f'|format(r.s.column_dia_mm) }} mm</td>{% endfor %}</tr>
+      <tr><td>Extra load per column</td>{% for r in rows %}<td>{{ '%.0f'|format(r.s.lateral_kn) }} kN ({{ r.s.case.split()[0] }})</td>{% endfor %}</tr>
+      <tr><td>Foundation</td>{% for r in rows %}<td>{{ r.s.foundation }}, {{ '%.0f'|format(r.s.foundation_m2) }} m²</td>{% endfor %}</tr>
+      <tr><td>Concrete / steel</td>{% for r in rows %}<td>{{ '%.0f'|format(r.s.concrete_m3) }} m³ / {{ '%.1f'|format(r.s.steel_t) }} t</td>{% endfor %}</tr>
+      <tr><td>Cost</td>{% for r in rows %}<td>{{ r.s.cost|rs }}</td>{% endfor %}</tr>
+      <tr><td>Role</td>{% for r in rows %}<td class="note">{{ r.role }}</td>{% endfor %}</tr>
+    </table>
+  </div>
+</section>
+
+<section class="printable">
+  <h2>How the tanks work together</h2>
+  {% if ps.chains %}
+  {% for c in ps.chains %}
+  <div class="card" style="margin-bottom:12px">
+    <h3 style="margin-bottom:6px">Tank {{ c.feeder }} → Tank {{ c.end }} <em>{{ 'gravity, all day' if c.gravity else 'pumped on' }}</em></h3>
+    {% if c.gravity %}
+    <p class="note">Tank {{ c.feeder }} stands high enough to keep Tank {{ c.end }} topped up by gravity ({{ c.spare_m }} m to spare after pipe friction).
+      {% if c.after != c.before %}So Tank {{ c.end }} keeps {{ '%.0f'|format(100 * c.keep_frac) }} % of a day's demand for its own peak hours and the rest of its storage is held in Tank {{ c.feeder }}: Tank {{ c.feeder }} {{ c.before[0] }} → {{ c.after[0] }} kL, Tank {{ c.end }} {{ c.before[1] }} → {{ c.after[1] }} kL.{% else %}Sharing the storage was checked; keeping each tank's own storage was cheapest.{% endif %}</p>
+    {% else %}
+    <p class="note">Tank {{ c.end }} stands higher than Tank {{ c.feeder }} can reach by gravity, so the water is pumped on and Tank {{ c.end }} keeps its full storage.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="note">Each tank is filled straight from the source; no tank feeds another.</p>
+  {% endif %}
+  {% if ps.pipes %}
+  <div class="card">
+    <table class="kv">
+      <tr><td><b>main</b></td><td><b>type</b></td><td><b>length</b></td><td><b>pipe</b></td><td><b>flow</b></td></tr>
+      {% for p in ps.pipes %}<tr><td>{{ p['from'] }} → {{ p['to'] }}</td><td>{{ 'gravity, all day' if p.kind == 'gravity' else 'pumped' }}</td><td>{{ p.length_m }} m</td><td>{{ p.dia_mm }} mm</td><td>{{ p.flow_lps }} L/s</td></tr>{% endfor %}
+    </table>
+    <p class="note" style="margin-top:8px">Pump head needed at the source: {{ ps.pump_head_m }} m.</p>
+  </div>
+  {% endif %}
+</section>
+
+<section class="printable">
+  <h2>Each tank</h2>
+  {% for r in rows %}
+  <div class="card" id="tank{{ r.no }}" style="margin-bottom:16px">
+    <h3 style="margin-bottom:4px">Tank {{ r.no }}: {{ '%.0f'|format(r.site.capacity_kl) }} kL <em>serves {{ r.serves }}</em></h3>
+    <p class="note">{{ r.role }} · needs {{ '%.0f'|format(r.need_kl) }} kL for its own zone{% if r.held_kl %}, holds {{ '%.0f'|format(r.held_kl) }} kL with the storage shared along its chain{% endif %} · staging {{ '%.0f'|format(r.site.staging_height_m) }} m · soil {{ r.site.soil_bearing_kpa }} kPa · wind {{ '%.0f'|format(r.site.wind_speed_m_s) }} m/s · seismic factor {{ r.site.seismic_zone_factor }}</p>
+    <p style="margin-top:10px"><b>{{ r.use.num_columns }} columns, M{{ r.use.grade }}, H/D {{ r.use.hd_ratio }}</b>
+      {% if r.chosen_by == 'engineer' %}<em>engineer's choice</em>{% else %}<em>recommended</em>{% endif %} ·
+      Ø{{ '%.2f'|format(r.s.diameter_m) }} m, {{ '%.1f'|format(r.s.total_height_m) }} m tall · columns Ø{{ '%.0f'|format(r.s.column_dia_mm) }} mm · {{ r.s.cost|rs }}</p>
+    {% if r.chosen_by == 'engineer' and r.rec_s %}
+    <p class="note">Recommended was {{ r.rec.num_columns }} columns, M{{ r.rec.grade }}, H/D {{ r.rec.hd_ratio }} ({{ r.rec_s.cost|rs }}, {{ '%.0f'|format(r.rec_s.lateral_kn) }} kN extra per column). Your choice: {{ '%.0f'|format(r.s.lateral_kn) }} kN extra per column, {% if r.s.cost >= r.rec_s.cost %}{{ (r.s.cost - r.rec_s.cost)|rs }} dearer{% else %}{{ (r.rec_s.cost - r.s.cost)|rs }} cheaper{% endif %}.</p>
+    {% elif r.rec_why %}
+    <p class="note">Why: {{ r.rec_why }}</p>
+    {% endif %}
+    {% for w in r.warnings %}<p class="note">Note: {{ w }}</p>{% endfor %}
+    <div class="actions noprint">
+      <a class="btn" href="{{ url_for('design_detail', num_columns=r.use.num_columns, grade=r.use.grade, hd_ratio=r.use.hd_ratio, tank=r.no, **r.site) }}">Details and 3D</a>
+      <a class="btn" href="{{ url_for('design', run=1, tank=r.no, serves=r.serves, **r.site) }}">See all options</a>
+      {% if 'start' in can %}
+      <form method="post" action="{{ url_for('start_project_with') }}"
+            onsubmit="return confirm('Start construction of Tank {{ r.no }} with this design? An existing project is kept as a backup file.');">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        {% for k, v in r.site.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+        <input type="hidden" name="num_columns" value="{{ r.use.num_columns }}"><input type="hidden" name="grade" value="{{ r.use.grade }}">
+        <input type="hidden" name="hd_ratio" value="{{ r.use.hd_ratio }}">
+        <input type="hidden" name="tank_no" value="{{ r.no }}"><input type="hidden" name="tank_serves" value="{{ r.serves }}">
+        <button class="btn primary" type="submit">Start construction of Tank {{ r.no }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if 'start' in can %}
+    <form class="noprint" method="post" action="{{ url_for('area_choice') }}" style="margin-top:6px">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="tank" value="{{ r.no }}">
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr auto auto;gap:10px;align-items:end">
+        <div class="field"><label>Columns</label><select name="num_columns">{% for n in columns %}<option {% if n == r.use.num_columns %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+        <div class="field"><label>Grade</label><select name="grade">{% for g in grades %}<option value="{{ g }}" {% if g == r.use.grade %}selected{% endif %}>M{{ g }}</option>{% endfor %}</select></div>
+        <div class="field"><label>Tank shape H/D</label><select name="hd_ratio">{% for h in shapes %}<option {% if h == r.use.hd_ratio %}selected{% endif %}>{{ h }}</option>{% endfor %}</select></div>
+        <div class="field"><button class="btn" type="submit">Change this tank</button></div>
+        {% if r.chosen_by == 'engineer' %}<div class="field"><button class="btn" type="submit" name="reset" value="1">Back to recommended</button></div>{% endif %}
+      </div>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <p class="note">Decision-support only. Members are sized by the working stress method (IS 3370, IS 456), wind by IS 875 Part 3 and earthquake by the IS 1893 Part 2 two-mass method; bars are not detailed and costs use the prices on the Site desk. A licensed structural engineer must check and sign off every design before use.</p>
+</section>
+<script src="{{ url_for('static', filename='tank3d.js') }}"></script>
+<script>window.addEventListener('load', function () { TankViewer(document.getElementById('area3d'), {{ scene_json|safe }}); });</script>
+{% endblock %}

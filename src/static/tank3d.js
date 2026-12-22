@@ -13,11 +13,14 @@
  *   4. SHADE    each polygon by how much it faces a fixed light, so the round
  *               shapes look round.
  *
+ * Measurements (scene.dims, scene.labels) are drawn last, on top, and always turned to
+ * face the screen, so they can be read from any angle.
+ *
  * Mouse: drag to rotate, scroll to zoom. Touch: drag with one finger.
  */
 function TankViewer(canvas, scene) {
   var ctx = canvas.getContext('2d');
-  var yaw = 0.7, pitch = 0.35, zoom = 1.0;
+  var yaw = 0.7, pitch = 0.35, zoom = 1.0, show = true;
   var light = norm([0.4, -0.6, 0.7]);
   var midZ = scene.height / 2;
 
@@ -89,6 +92,42 @@ function TankViewer(canvas, scene) {
         ctx.closePath(); ctx.fillStyle = it.fill; ctx.fill();
       }
     });
+    measures(scale, cx, cy);
+  }
+
+  // A point at sideways offset r (to the right of the axis on screen) and height z
+  function side(r, z) { return project(rotate([r * Math.cos(yaw), -r * Math.sin(yaw), z]), scale0, cx0, cy0); }
+  var scale0, cx0, cy0;
+  function tag(text, x, y, align) {
+    ctx.font = '12px system-ui, sans-serif';
+    var w = ctx.measureText(text).width + 8, x0 = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+    ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.fillRect(x0, y - 9, w, 18);
+    ctx.fillStyle = '#16202b'; ctx.fillText(text, x0 + 4, y + 4);
+  }
+  function seg(a, b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+  function measures(scale, cx, cy) {
+    if (!show) return;
+    scale0 = scale; cx0 = cx; cy0 = cy;
+    ctx.strokeStyle = '#2b3a4a'; ctx.lineWidth = 1.2;
+    (scene.dims || []).forEach(function (d) {
+      var a, b;
+      if (d.dia !== undefined) { a = side(-d.r, d.dia); b = side(d.r, d.dia); }
+      else { a = side(d.r, d.z[0]); b = side(d.r, d.z[1]); }
+      seg(a, b);
+      var dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, px = -dy / l * 5, py = dx / l * 5;
+      seg([a[0] - px, a[1] - py], [a[0] + px, a[1] + py]); seg([b[0] - px, b[1] - py], [b[0] + px, b[1] + py]);
+      var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      if (d.dia !== undefined) tag(d.text, mx, my - 14, 'center');
+      else {                                    // along the line, like a drawing, on its outer side
+        ctx.save(); ctx.translate(mx + (d.r < 0 ? -12 : 12), my); ctx.rotate(-Math.PI / 2);
+        tag(d.text, 0, 0, 'center'); ctx.restore();
+      }
+    });
+    (scene.labels || []).forEach(function (t) {
+      var p = t.p ? project(rotate(t.p), scale0, cx0, cy0) : side(t.r, t.z);
+      ctx.fillStyle = '#16202b'; ctx.beginPath(); ctx.arc(p[0], p[1], 3, 0, 7); ctx.fill();
+      seg(p, [p[0] + 18, p[1] - 10]); tag(t.text, p[0] + 20, p[1] - 10, 'left');
+    });
   }
 
   // Mouse and touch controls
@@ -114,5 +153,7 @@ function TankViewer(canvas, scene) {
   window.addEventListener('resize', draw);
 
   draw();
-  return { redraw: draw, setScene: function (s) { scene = s; midZ = s.height / 2; draw(); } };
+  canvas.addEventListener('dblclick', function () { show = !show; draw(); });     // double-click hides the measurements
+  return { redraw: draw, setScene: function (s) { scene = s; midZ = s.height / 2; draw(); },
+           measurements: function (on) { show = on; draw(); } };
 }

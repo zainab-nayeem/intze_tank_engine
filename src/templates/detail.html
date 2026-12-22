@@ -4,7 +4,29 @@
 <section class="printable">
   <div class="noprint"><a class="note" href="javascript:history.back()">← back to the options</a></div>
   <h2>{{ n }} columns, M{{ grade }}, tank shape H/D {{ inputs.hd_ratio }}</h2>
-  <p class="sub">Capacity {{ '%.0f'|format(vals.capacity_kl) }} kL · staging {{ '%.1f'|format(vals.staging_height_m) }} m · wind {{ '%.0f'|format(vals.wind_speed_m_s) }} m/s · seismic factor {{ vals.seismic_zone_factor }} · soil {{ '%.0f'|format(vals.soil_bearing_kpa) }} kPa · relative cost {{ '%.1f'|format(cost) }}</p>
+  <p class="sub">Capacity {{ '%.0f'|format(vals.capacity_kl) }} kL · staging {{ '%.1f'|format(vals.staging_height_m) }} m · wind {{ '%.0f'|format(vals.wind_speed_m_s) }} m/s · seismic factor {{ vals.seismic_zone_factor }} · soil {{ '%.0f'|format(vals.soil_bearing_kpa) }} kPa · estimated cost {{ cost|rs }}</p>
+
+  <div class="actions noprint">
+    {% if 'start' in can %}
+    <form method="post" action="{{ url_for('start_project_with') }}"
+          onsubmit="return confirm('Start a construction project with this design? An existing project is kept as a backup file.');">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      {% for k, v in vals.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <input type="hidden" name="num_columns" value="{{ n }}"><input type="hidden" name="grade" value="{{ grade }}">
+      <input type="hidden" name="hd_ratio" value="{{ inputs.hd_ratio }}"><input type="hidden" name="seismic_soil_type" value="{{ inputs.seismic_soil_type or 'medium' }}">
+      <button class="btn primary" type="submit">Start construction with this design</button>
+    </form>
+    {% endif %}
+    <button class="btn" type="button" onclick="window.print()">Print or save as PDF</button>
+    {% if tank_no and 'start' in can and grade >= 30 %}
+    <form method="post" action="{{ url_for('area_choice') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="tank" value="{{ tank_no }}">
+      <input type="hidden" name="num_columns" value="{{ n }}"><input type="hidden" name="grade" value="{{ grade }}">
+      <input type="hidden" name="hd_ratio" value="{{ inputs.hd_ratio }}">
+      <button class="btn" type="submit">Use this design for Tank {{ tank_no }} in the area design</button>
+    </form>
+    {% endif %}
+  </div>
 
   {% if slender %}<div class="alert"><b>Not valid as shown.</b> {{ slender[0] }}</div>{% endif %}
   {% for w in out.warnings if 'NOT valid' not in w %}<div class="alert"><b>Note.</b> {{ w }}</div>{% endfor %}
@@ -12,7 +34,7 @@
   <div class="card noprint" style="padding:8px">
     <canvas id="tank3d" class="plot3d" role="img" aria-label="3D model of the tank"></canvas>
   </div>
-  <p class="note noprint">Drag to rotate, scroll to zoom. Drawn to scale from the design: columns stand on the bottom ring circle; bracing beams shown as lines.</p>
+  <p class="note noprint">Drag to rotate, scroll to zoom, double-click to hide or show the measurements. Drawn to scale from the design: columns stand on the bottom ring circle; bracing beams shown as lines.</p>
 
   <div class="grid g2" style="margin-top:28px">
     {% for title, items in sections %}
@@ -29,8 +51,7 @@
     <h3 style="margin-bottom:14px">Assumptions used for this design</h3>
     <ul class="assump">{% for a in out.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
   </div>
-  <p class="note" style="margin-top:18px">Decision-support only. Members are sized by the working stress method (IS 3370, IS 456), wind by IS 875 Part 3 and earthquake by the IS 1893 Part 2 two-mass method; bars are not detailed and costs are relative. A licensed structural engineer must check and sign off any design before use.</p>
-  <p class="noprint" style="margin-top:24px"><button class="btn primary" type="button" onclick="window.print()">Print or save as PDF</button></p>
+  <p class="note" style="margin-top:18px">Decision-support only. Members are sized by the working stress method (IS 3370, IS 456), wind by IS 875 Part 3 and earthquake by the IS 1893 Part 2 two-mass method; bars are not detailed and the cost uses the prices on the Site desk. A licensed structural engineer must check and sign off any design before use.</p>
 </section>
 <script src="{{ url_for('static', filename='tank3d.js') }}"></script>
 <script>

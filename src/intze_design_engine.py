@@ -78,6 +78,10 @@ def _proportioned_container(inputs, grade, ratio, free_board, rise_ratio):
 def design_intze_tank(inputs: DesignInputs) -> DesignOutputs:
     grade = int(inputs.concrete_grade_mpa)
     soil = inputs.seismic_soil_type or "medium"
+    grade_note = None
+    if grade < codes.MIN_GRADE_LIQUID_RETAINING:
+        grade_note = (f"M{grade} is below the M{codes.MIN_GRADE_LIQUID_RETAINING} that IS 3370 (Part 1):2009 Table 1 asks for "
+                      f"in reinforced concrete holding water; shown only to compare with designs made under the 1965 code.")
 
     free_board = inputs.free_board_m
     for attempt in range(5):        # repeat only if the sloshing wave needs a higher free board
@@ -92,6 +96,8 @@ def design_intze_tank(inputs: DesignInputs) -> DesignOutputs:
     if out.sloshing_height_m > out.free_board_m + 1e-9:
         out.warnings.append(f"Sloshing wave {out.sloshing_height_m:.2f} m is more than the free board "
                             f"{out.free_board_m:.2f} m: the roof must be designed for the wave.")
+    if grade_note:
+        out.warnings.append(grade_note)
     return out
 
 
