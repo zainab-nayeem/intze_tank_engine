@@ -51,7 +51,11 @@
 
 <section>
   <h2>Before and after</h2>
+  {% if not changes %}
+  <p class="sub">This compares the plan the project started with and the plan today, side by side, once something changes during construction (a grade swapped, the capacity revised, new site data). Nothing has changed yet, so there is nothing to compare: the tank is being built exactly as it started.</p>
+  {% else %}
   <p class="sub">Left: the plan the project started with, on the original site data. Right: today's plan on today's site data{% if st.geometry %}, with the diameter fixed as built{% endif %}.</p>
+  <div class="flash">What changed: {{ changes|join('; ') }}.</div>
   <div class="grid g2">
     {% for key, title in (('before', 'Original plan'), ('after', 'Plan today')) %}{% set c = compare[key] %}
     <div class="card">
@@ -68,7 +72,9 @@
     </div>
     {% endfor %}
   </div>
+  {% endif %}
 </section>
+{% if changes %}
 <script src="{{ url_for('static', filename='tank3d.js') }}"></script>
 <script>
   window.addEventListener('load', function () {
@@ -76,4 +82,5 @@
     TankViewer(document.getElementById('view_after'), {{ compare.after.scene|safe }});
   });
 </script>
+{% endif %}
 {% endblock %}

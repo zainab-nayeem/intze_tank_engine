@@ -571,11 +571,15 @@ def area_design():
     if not rows:
         flash("Plan the tanks first: the area design is made from the plan.", "error")
         return redirect(url_for("regional"))
-    scene = ad.lineup_scene([{"label": f"Tank {r['no']} ({r['serves']})", "site": r["site"], "ground_m": r["ground_m"],
-                              **r["use"]} for r in rows])
+    lineup = [{"label": f"Tank {r['no']} ({r['serves']})", "site": r["site"], "ground_m": r["ground_m"], **r["use"]}
+              for r in rows]
+    scene = ad.lineup_scene(lineup)
+    scene_flat = ad.lineup_scene(lineup, flat=True)
+    grounds = [r["ground_m"] for r in rows]
     total = sum(r["s"]["cost"] for r in rows)
     rec_total = sum(r["rec_s"]["cost"] for r in rows if r["rec_s"])
     return render_template("area.html", page="regional", ps=ps, rows=rows, scene_json=json.dumps(scene),
+                           flat_json=json.dumps(scene_flat), ground_range=(min(grounds), max(grounds)),
                            total=total, rec_total=rec_total, columns=ad.COLUMNS, grades=ad.GRADES, shapes=ad.SHAPES,
                            today=time.strftime("%d %B %Y"))
 
@@ -721,7 +725,20 @@ def advice():
     i1, o1 = ct.plan_design(st)
     compare = {"before": {"plan": orig_plan, "site": orig_site, "out": o0, "scene": json.dumps(build_scene(i0, o0))},
                "after": {"plan": st["plan"], "site": st["site"], "out": o1, "scene": json.dumps(build_scene(i1, o1))}}
-    return render_template("advice.html", page="advice", st=st, a=a, compare=compare,
+    names = {"num_columns": "columns", "grade": "concrete grade", "hd_ratio": "tank shape H/D",
+             "capacity_liters": "capacity", "staging_height_m": "staging height", "soil_bearing_kpa": "soil bearing",
+             "wind_speed_m_s": "wind speed", "seismic_zone_factor": "seismic factor", "seismic_soil_type": "soil type"}
+    changes = []
+    for k, label in names.items():
+        old = orig_plan.get(k, orig_site.get(k)) if k in orig_plan else orig_site.get(k)
+        new = st["plan"].get(k) if k in st["plan"] else st["site"].get(k)
+        if old != new and old is not None:
+            if k == "capacity_liters":
+                old, new = f"{old / 1000:.0f} kL", f"{new / 1000:.0f} kL"
+            elif k == "grade":
+                old, new = f"M{old}", f"M{new}"
+            changes.append(f"{label} {old} → {new}")
+    return render_template("advice.html", page="advice", st=st, a=a, compare=compare, changes=changes,
                            plan=st["plan"], locked=ct.locked_columns(st))
 
 

@@ -97,10 +97,11 @@ def recommend(site):
 GAP_M = 8.0
 
 
-def lineup_scene(tanks):
+def lineup_scene(tanks, flat=False):
     """tanks: list of {"label", "site", "num_columns", "grade", "hd_ratio", "ground_m"}.
     Each tank is drawn to the same scale, standing on its own ground level (so a tank that can feed
-    another by gravity is seen standing higher), side by side along one line."""
+    another by gravity is seen standing higher), side by side along one line. Heights and ground
+    differences are to true scale. flat=True stands every tank on the same level, to compare sizes."""
     built = []
     for t in tanks:
         inp, out, s = design(t["site"], t["num_columns"], t["grade"], t["hd_ratio"])
@@ -114,7 +115,7 @@ def lineup_scene(tanks):
     top = 0.0
     for (t, inp, out, s, sc), w in zip(built, widths):
         cx = x + w
-        dz = t["ground_m"] - base
+        dz = 2.0 if flat else t["ground_m"] - base
 
         def move(p):
             return [round(p[0] + cx, 3), round(p[1], 3), round(p[2] + dz, 3)]
@@ -130,8 +131,9 @@ def lineup_scene(tanks):
         top = max(top, h)
         labels.append({"p": [round(cx, 2), 0, round(h + 1.5, 2)],
                        "text": f"{t['label']}: {t['site']['capacity_kl']:.0f} kL, Ø{out.internal_diameter_m:.1f} m, "
-                               f"{s['total_height_m']:.1f} m tall"})
-        labels.append({"p": [round(cx + r, 2), 0, round(dz - 0.5, 2)], "text": f"ground {t['ground_m']:.0f} m"})
+                               f"{s['total_height_m']:.1f} m tall, top at {t['ground_m'] + s['total_height_m']:.0f} m"})
+        labels.append({"p": [round(cx + r, 2), 0, round(dz - 0.5, 2)],
+                       "text": f"ground level {t['ground_m']:.0f} m above sea level"})
         x = cx + w + GAP_M
     return {"parts": parts, "lines": lines, "labels": labels, "height": round(top + 3, 2),
             "radius": round(total_w / 2 + 2, 2)}

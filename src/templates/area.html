@@ -17,10 +17,14 @@
       How the recommendation is made: every combination of 6–12 columns, M30–M40 and tank shape H/D 0.3–1.0 is designed with the engine; designs that fail a check are dropped; the recommended one is the best balance between cost and the extra load on each column from wind or earthquake.</p>
   </div>
 
+  <div class="actions noprint" style="margin-bottom:10px">
+    <button class="btn primary" type="button" id="v_real">Real ground levels</button>
+    <button class="btn" type="button" id="v_flat">Same level (compare sizes)</button>
+  </div>
   <div class="card" style="padding:8px">
     <canvas id="area3d" class="plot3d" style="height:540px" role="img" aria-label="3D view of all the tanks side by side"></canvas>
   </div>
-  <p class="note noprint">All tanks drawn to the same scale, each standing on its own ground level, so you can see which is bigger, taller or wider, and which stands higher. Drag to rotate, scroll to zoom, double-click to hide or show the labels.</p>
+  <p class="note" id="v_note">Real ground levels: everything is drawn to one true scale, heights and ground differences alike. The ground here ranges from {{ '%.0f'|format(ground_range[0]) }} m to {{ '%.0f'|format(ground_range[1]) }} m above sea level, a difference of {{ '%.0f'|format(ground_range[1] - ground_range[0]) }} m{% if ground_range[1] - ground_range[0] > 15 %}, which is as much as a tank's height, so it looks large next to the tanks{% endif %}. Ground levels come from the Map (a 90 m terrain model at the centre of each zone; a zone centre on a slope can be off by several metres). If you know the real levels, type them in the Map table and plan again. Drag to rotate, scroll to zoom, double-click to hide or show the labels.</p>
 </section>
 
 <section class="printable">
@@ -121,5 +125,15 @@
   <p class="note">Decision-support only. Members are sized by the working stress method (IS 3370, IS 456), wind by IS 875 Part 3 and earthquake by the IS 1893 Part 2 two-mass method; bars are not detailed and costs use the prices on the Site desk. A licensed structural engineer must check and sign off every design before use.</p>
 </section>
 <script src="{{ url_for('static', filename='tank3d.js') }}"></script>
-<script>window.addEventListener('load', function () { TankViewer(document.getElementById('area3d'), {{ scene_json|safe }}); });</script>
+<script>
+window.addEventListener('load', function () {
+  var real = {{ scene_json|safe }}, flat = {{ flat_json|safe }};
+  var v = TankViewer(document.getElementById('area3d'), real);
+  var bR = document.getElementById('v_real'), bF = document.getElementById('v_flat'), note = document.getElementById('v_note');
+  var realNote = note.textContent;
+  bR.onclick = function () { v.setScene(real); bR.className = 'btn primary'; bF.className = 'btn'; note.textContent = realNote; };
+  bF.onclick = function () { v.setScene(flat); bF.className = 'btn primary'; bR.className = 'btn';
+    note.textContent = 'Same level: every tank drawn on the same ground so their sizes can be compared; the real ground levels are still written on each tank.'; };
+});
+</script>
 {% endblock %}
