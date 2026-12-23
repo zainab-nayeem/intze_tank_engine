@@ -541,6 +541,55 @@ def api_zone():
                              "wind": site["wind_speed_m_s"], "note": site["note"], "warning": site["warning"]}})
 
 
+@app.route("/api/suggest-source", methods=["POST"])
+@need("start")
+def api_suggest_source():
+    """Best place for the water treatment plant (its clear-water sump), when the real plant is not known.
+    The browser sends the zones and a grid of candidate points with their ground levels; each candidate
+    is scored by the pipe length of the shortest network to all zones and by the total lift: raw water is
+    taken as coming from the lowest point of the area (the valley, where rivers and streams run), so a plant
+    on a hill must first lift raw water up to it and is not favoured just for standing high. Both are scaled
+    0..1 over the candidates and added with equal weight; the lowest score wins."""
+    try:
+        data = json.loads(request.form.get("data") or "{}")
+        zones = data["zones"][:8]
+        cands = data["candidates"][:120]
+        if not zones or not cands:
+            raise ValueError
+        tanks = []
+        for z in zones:
+            pop = float(z["pop"]) * (1.015 ** rp.DESIGN_YEARS)          # design population, 1.5 %/year
+            ground = float(z["ground"])
+            staging = 12.0 + 5.0 * int(z.get("storeys") or 2)           # typical staging for the storeys
+            tanks.append({"name": str(z["name"])[:40], "lat": float(z["lat"]), "lon": float(z["lon"]), "ground_m": ground,
+                          "demand_kl_day": pop * 135 / 1000.0, "top_level_m": ground + staging + 8.0,
+                          "bottom_level_m": ground + staging})
+        scored = []
+        for c in cands:
+            src = {"name": "candidate", "lat": float(c["lat"]), "lon": float(c["lon"]), "ground_m": float(c["ground"])}
+            net = hydraulics.supply_network(src, tanks)
+            scored.append({"lat": src["lat"], "lon": src["lon"], "ground": src["ground_m"],
+                           "length_km": net["total_length_m"] / 1000.0, "head_m": net["pump_head_m"]})
+        low = min(s["ground"] for s in scored)
+        for s in scored:
+            s["lift_m"] = (s["ground"] - low) + s["head_m"]       # raw water up to the plant + treated water to the tanks
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return jsonify({"error": "Draw the zones (with population and ground level) first."}), 400
+    lo_l, hi_l = min(s["length_km"] for s in scored), max(s["length_km"] for s in scored)
+    lo_h, hi_h = min(s["lift_m"] for s in scored), max(s["lift_m"] for s in scored)
+    for s in scored:
+        s["score"] = (s["length_km"] - lo_l) / ((hi_l - lo_l) or 1) + (s["lift_m"] - lo_h) / ((hi_h - lo_h) or 1)
+    best = sorted(scored, key=lambda s: s["score"])
+    picks = []
+    for s in best:                       # three suggestions that are not on top of each other
+        if all(loc.distance_km(s["lat"], s["lon"], p["lat"], p["lon"]) > 0.4 for p in picks):
+            picks.append(s)
+        if len(picks) == 3:
+            break
+    return jsonify({"picks": [{k: (round(v, 5) if k in ("lat", "lon") else round(v, 2)) for k, v in p.items()} for p in picks],
+                    "tried": len(scored)})
+
+
 # ------------------------------------------------------------ regional planner
 DEMO_ZONES_CSV = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "zones_demo.csv"), encoding="utf-8").read()
 

@@ -1,3 +1,4 @@
+import json
 """Automated checks for the web app: logins, role permissions, input checks and a
 scan that no page points to an outside website.  Run:  python test_app.py"""
 import re
@@ -277,6 +278,18 @@ _s = AD.lineup_scene([{"label": "T1", "site": _area["plan_summary"]["items"][0][
                       {"label": "T2", "site": _area["plan_summary"]["items"][1]["site"], "ground_m": 360, **_area["plan_summary"]["items"][1]["rec"]}])
 _z = lambda name: min(q[2] for p in _s["parts"] if p["name"] == "Top dome" for poly in p["polys"] for q in poly)
 check("3D lineup stands each tank on its own ground level", len([p for p in _s["parts"] if p["name"] == "Ground"]) == 2)
+
+# --- the treatment plant: suggestion of the best place
+_zs = [{"name": "A", "lat": 27.188, "lon": 88.498, "pop": 5000, "ground": 335, "storeys": 2},
+       {"name": "B", "lat": 27.176, "lon": 88.532, "pop": 13000, "ground": 320, "storeys": 2}]
+_cs = [{"lat": 27.18 + 0.004 * i, "lon": 88.50 + 0.004 * j, "ground": 300 + 10 * i} for i in range(5) for j in range(5)]
+r = m.post("/api/suggest-source", data={"csrf": "t", "data": json.dumps({"zones": _zs, "candidates": _cs})})
+_j = r.get_json()
+check("plant suggestion gives up to three places with pipe length and lift", r.status_code == 200 and 1 <= len(_j["picks"]) <= 3
+      and all("length_km" in p and "lift_m" in p for p in _j["picks"]))
+check("a hilltop plant is not favoured just for standing high", _j["picks"][0]["ground"] < 340)
+check("client cannot ask for a plant suggestion", c.post("/api/suggest-source", data={"csrf": "t", "data": "{}"}).status_code in (302, 403))
+check("map page offers to find or suggest the treatment plant", b"Find treatment plants near the area" in m.get("/map").data)
 
 print(f"\n{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)

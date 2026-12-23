@@ -25,6 +25,16 @@
       <button class="btn" type="button" id="zin">+</button>
       <button class="btn" type="button" id="zout">−</button>
     </div>
+    {% if 'start' in can %}
+    <div class="card" style="padding:14px 18px;margin:6px 0 12px">
+      <p class="note" style="margin-bottom:8px"><b>Water source = the water treatment plant</b> (its clear-water sump), where treated water starts its way to the tanks. Find an existing plant, let the website suggest the best place, or click it yourself with Place water source.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button class="btn" type="button" id="findplant">Find treatment plants near the area</button>
+        <button class="btn" type="button" id="suggestplant">Suggest the best place for the plant</button>
+      </div>
+      <div id="srcres" style="margin-top:8px"></div>
+    </div>
+    {% endif %}
     {% if 'start' not in can %}<p class="note">You can look at the area; only the Project Manager can draw or change it.</p>{% endif %}
     <p class="note" id="hint">Drag to move the map, scroll to zoom.</p>
     <p class="note" id="pointer" style="font-variant-numeric:tabular-nums">&nbsp;</p>
@@ -76,7 +86,7 @@
   function warn(t) { say(t); var m = document.getElementById('planmsg'); m.textContent = t; }
   function changed(kind, obj) {
     if (kind === 'source') {
-      src = { name: 'Source', lat: obj.lat, lon: obj.lon, ground: '' };
+      src = { name: 'Water treatment plant', lat: obj.lat, lon: obj.lon, ground: '' };
       say('Source placed. Fetching its ground level...');
       fetchElevations([[obj.lat, obj.lon]]).then(function (e) { src.ground = Math.round(e[0] * 10) / 10; say('Source placed.'); render(); })
         .catch(function () { say('Could not reach the elevation service: type the ground level in the table.'); render(); });
@@ -162,7 +172,7 @@
     var d = e.target.getAttribute('data-del');
     if (d !== null) { rows.splice(+d, 1); map.removeZone(+d); render(); }
   });
-  document.getElementById('m_source').onclick = function () { map.setMode('source'); say('Click where the water comes from (intake or treatment plant).'); };
+  document.getElementById('m_source').onclick = function () { map.setMode('source'); say('Click the water treatment plant (where treated water leaves for the tanks).'); };
   document.getElementById('m_zone').onclick = function () { map.setMode('zone'); say('Click the corners of the zone, then press Finish zone.'); };
   document.getElementById('undo').onclick = function () { map.undoPoint(); };
   document.getElementById('finish').onclick = function () {
@@ -177,6 +187,90 @@
     var v = document.getElementById('goto').value || document.getElementById('ll').value;
     var p = v.split(',').map(parseFloat);
     if (p.length === 2 && !isNaN(p[0]) && !isNaN(p[1])) map.goTo(p[0], p[1], 15); else say('Choose a town or type "latitude, longitude".');
+  };
+
+  // ---- the treatment plant: find an existing one (OpenStreetMap) or suggest the best place
+  var srcres = document.getElementById('srcres');
+  function useSource(name, lat, lon) {
+    src = { name: name, lat: lat, lon: lon, ground: '' };
+    map.setSource(src); render();
+    say(name + ' set as the water source. Fetching its ground level...');
+    fetchElevations([[lat, lon]]).then(function (e) { src.ground = Math.round(e[0] * 10) / 10; say(name + ' set as the water source.'); render(); })
+      .catch(function () { say('Could not reach the elevation service: type the source ground level in the table.'); render(); });
+  }
+  function areaBox(padDeg) {
+    var pts = [];
+    rows.forEach(function (r) { r.points.forEach(function (p) { pts.push(p); }); });
+    if (!pts.length) { var v = map.view(); pts = [[v.lat, v.lon]]; }
+    var la = pts.map(function (p) { return p[0]; }), lo = pts.map(function (p) { return p[1]; });
+    return { s: Math.min.apply(null, la) - padDeg, n: Math.max.apply(null, la) + padDeg,
+             w: Math.min.apply(null, lo) - padDeg, e: Math.max.apply(null, lo) + padDeg,
+             clat: (Math.min.apply(null, la) + Math.max.apply(null, la)) / 2, clon: (Math.min.apply(null, lo) + Math.max.apply(null, lo)) / 2 };
+  }
+  function km(a, b, c, d) { var r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return 6371 * Math.hypot(x, y); }
+  var KIND = { water_works: 'Water treatment plant', reservoir_covered: 'Covered reservoir / sump', water_tower: 'Existing water tower',
+               storage_tank: 'Water storage tank', reservoir: 'Water storage reservoir' };
+  if (!READONLY) document.getElementById('findplant').onclick = function () {
+    var b = areaBox(0.12), bb = b.s + ',' + b.w + ',' + b.n + ',' + b.e;
+    var q = '[out:json][timeout:25];(nwr["man_made"="water_works"](' + bb + ');nwr["water_works"](' + bb + ');' +
+            'nwr["man_made"="reservoir_covered"](' + bb + ');nwr["man_made"="water_tower"](' + bb + ');' +
+            'nwr["man_made"="storage_tank"]["content"="water"](' + bb + ');nwr["landuse"="reservoir"]["reservoir_type"="water_storage"](' + bb + '););out center 40;';
+    srcres.textContent = 'Looking up water works within about 13 km on OpenStreetMap...';
+    fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (j) {
+        var list = (j.elements || []).map(function (el) {
+          var t = el.tags || {}, lat = el.lat || (el.center && el.center.lat), lon = el.lon || (el.center && el.center.lon);
+          var kind = t.man_made === 'water_works' || t.water_works ? 'water_works' : (t.man_made || (t.landuse === 'reservoir' ? 'reservoir' : 'storage_tank'));
+          return { name: t.name || KIND[kind] || 'Water works', kind: KIND[kind] || kind, lat: lat, lon: lon, d: km(b.clat, b.clon, lat, lon) };
+        }).filter(function (x) { return x.lat; }).sort(function (a, c) {
+          return (a.kind === KIND.water_works ? 0 : 1) - (c.kind === KIND.water_works ? 0 : 1) || a.d - c.d; }).slice(0, 8);
+        if (!list.length) {
+          srcres.innerHTML = '<p class="note">No treatment plant is mapped on OpenStreetMap near this area (many small plants are not mapped). Press <b>Suggest the best place for the plant</b>, or click the real plant with <b>Place water source</b> if you know where it is.</p>';
+          return;
+        }
+        srcres.innerHTML = '<p class="note">Found on OpenStreetMap (check with the local water department which one supplies this area):</p>' +
+          list.map(function (x, i) { return '<div style="margin:4px 0"><button class="btn" type="button" data-u="' + i + '">Use</button> ' +
+            escapeHtml(x.name) + ' <span class="note">· ' + escapeHtml(x.kind) + ' · ' + x.d.toFixed(1) + ' km from the area</span></div>'; }).join('');
+        srcres.onclick = function (e) { var i = e.target.getAttribute('data-u'); if (i === null) return; var x = list[+i];
+          useSource(x.kind === KIND.water_works ? x.name : x.name + ' (' + x.kind + ')', x.lat, x.lon); };
+      })
+      .catch(function () { srcres.textContent = 'OpenStreetMap could not be reached (internet?). Click the plant with Place water source, or use the suggestion.'; });
+  };
+  function inside(pt, poly) {
+    var c = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      var a = poly[i], b2 = poly[j];
+      if (((a[0] > pt[0]) !== (b2[0] > pt[0])) && (pt[1] < (b2[1] - a[1]) * (pt[0] - a[0]) / (b2[0] - a[0]) + a[1])) c = !c;
+    }
+    return c;
+  }
+  if (!READONLY) document.getElementById('suggestplant').onclick = function () {
+    var ready = rows.filter(function (r) { return r.pop && r.ground !== '' && r.lat; });
+    if (!ready.length || ready.length < rows.length) { srcres.textContent = 'Draw the zones and fill their population and ground level first.'; return; }
+    var b = areaBox(0), padLa = Math.max((b.n - b.s) * 0.3, 0.01), padLo = Math.max((b.e - b.w) * 0.3, 0.01), k = 9, cands = [];
+    for (var i = 0; i < k; i++) for (var j = 0; j < k; j++) {
+      var p = [b.s - padLa + (b.n - b.s + 2 * padLa) * i / (k - 1), b.w - padLo + (b.e - b.w + 2 * padLo) * j / (k - 1)];
+      if (!rows.some(function (r) { return inside(p, r.points); })) cands.push(p);
+    }
+    srcres.textContent = 'Checking ' + cands.length + ' possible places (ground level of each, pipe length and pump head)...';
+    fetchElevations(cands).then(function (el) {
+      var fd = new FormData();
+      fd.append('csrf', '{{ csrf_token() }}');
+      fd.append('data', JSON.stringify({ zones: ready.map(function (r) { return { name: r.name, lat: r.lat, lon: r.lon, pop: r.pop, ground: r.ground, storeys: r.storeys }; }),
+                                         candidates: cands.map(function (p, n) { return { lat: p[0], lon: p[1], ground: el[n] }; }) }));
+      return fetch('{{ url_for("api_suggest_source") }}', { method: 'POST', body: fd }).then(function (x) { return x.json(); });
+    }).then(function (j) {
+      if (j.error) { srcres.textContent = j.error; return; }
+      srcres.innerHTML = '<p class="note">Best places out of ' + j.tried + ' checked: the shortest pipes to all zones and the least total lifting of water, given equal weight (raw water taken from the lowest point of the area, where rivers and streams run). ' +
+        'A real plant also needs raw water nearby (river, stream or spring) and land, so confirm with the water department.</p>' +
+        j.picks.map(function (x, i) { return '<div style="margin:4px 0"><button class="btn" type="button" data-p="' + i + '">Use</button> ' +
+          'Place ' + (i + 1) + ': ' + x.lat.toFixed(4) + ', ' + x.lon.toFixed(4) + ' <span class="note">· ground ' + x.ground.toFixed(0) +
+          ' m · ' + x.length_km.toFixed(2) + ' km of pipe · total lift ' + x.lift_m.toFixed(0) + ' m</span></div>'; }).join('');
+      srcres.onclick = function (e) { var i = e.target.getAttribute('data-p'); if (i === null) return; var x = j.picks[+i];
+        useSource('Water treatment plant (suggested)', x.lat, x.lon); map.goTo(x.lat, x.lon, map.view().zoom); };
+    }).catch(function () { srcres.textContent = 'The elevation service could not be reached (internet?).'; });
   };
 
   // Place search: OpenStreetMap's Nominatim service, limited to India (one search at a time).
