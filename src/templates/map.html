@@ -32,6 +32,10 @@
         <button class="btn" type="button" id="findplant">Find treatment plants near the area</button>
         <button class="btn" type="button" id="suggestplant">Suggest the best place for the plant</button>
       </div>
+      <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;margin-top:10px">
+        <div class="field" style="margin-bottom:0"><label for="plantq">or type the plant's name or locality (e.g. Chanatar, Rangpo)</label><input id="plantq" type="text"></div>
+        <div class="field" style="margin-bottom:0"><button class="btn" type="button" id="plantsearch">Find it</button></div>
+      </div>
       <div id="srcres" style="margin-top:8px"></div>
     </div>
     {% endif %}
@@ -49,6 +53,7 @@
     <table class="kv" id="tbl">
       <tr><td><b>name</b></td><td><b>area km²</b></td><td><b>population today</b></td><td><b>ground m</b></td><td><b>soil</b></td><td><b>storeys</b></td><td></td></tr>
     </table>
+    {% if 'start' in can %}<div class="actions" style="margin:10px 0 4px"><button class="btn" type="button" id="refetchpop">Fetch the population of every zone again</button></div>{% endif %}
     <div id="notes"></div>
     {% if 'start' in can %}
     <p class="note" id="planmsg" style="color:#ff9aab;margin-top:14px"></p>
@@ -237,6 +242,38 @@
           useSource(x.kind === KIND.water_works ? x.name : x.name + ' (' + x.kind + ')', x.lat, x.lon); };
       })
       .catch(function () { srcres.textContent = 'OpenStreetMap could not be reached (internet?). Click the plant with Place water source, or use the suggestion.'; });
+  };
+  if (!READONLY) document.getElementById('refetchpop').onclick = function () {
+    if (!rows.length) { say('Draw a zone first.'); return; }
+    say('Fetching the population of ' + rows.length + ' zone(s) (WorldPop 100 m grid; a few seconds each)...');
+    var jobs = rows.map(function (r) {
+      var poly = r.points.map(function (p) { return p[0] + ' ' + p[1]; }).join(';');
+      return fetch('{{ url_for("api_zone") }}?polygon=' + encodeURIComponent(poly)).then(function (x) { return x.json(); }).then(function (j) {
+        if (j.error || !j.census.found) return;
+        r.pop = j.census.population;
+        var keep = (r.note || '').indexOf(' Seismic zone') >= 0 ? r.note.slice(r.note.indexOf(' Seismic zone')) : '';
+        r.note = (j.census.note || '') + keep;
+      });
+    });
+    Promise.all(jobs).then(function () { render(); say('Population updated for every zone. Type a better figure if you know one.'); });
+  };
+  if (!READONLY) document.getElementById('plantsearch').onclick = function () {
+    var q = document.getElementById('plantq').value.trim();
+    if (!q) return;
+    var b = areaBox(0.15);
+    srcres.textContent = 'Searching for "' + q + '" near the area...';
+    fetch('https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=6&bounded=1&viewbox=' +
+          b.w + ',' + b.n + ',' + b.e + ',' + b.s + '&q=' + encodeURIComponent(q))
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (list) {
+        if (!list.length) { srcres.innerHTML = '<p class="note">"' + escapeHtml(q) + '" is not on OpenStreetMap near this area. If you know where the plant is, press <b>Place water source</b> and click it on the map.</p>'; return; }
+        srcres.innerHTML = list.map(function (p, i) { return '<div style="margin:4px 0"><button class="btn" type="button" data-n="' + i + '">Use</button> ' +
+          escapeHtml(p.display_name) + '</div>'; }).join('') +
+          '<p class="note">A locality name puts the source at the centre of that locality; move it with Place water source if you know the exact spot.</p>';
+        srcres.onclick = function (e) { var i = e.target.getAttribute('data-n'); if (i === null) return; var p = list[+i];
+          useSource('Water treatment plant, ' + p.display_name.split(',')[0], +p.lat, +p.lon); map.goTo(+p.lat, +p.lon, map.view().zoom); };
+      })
+      .catch(function () { srcres.textContent = 'Place search could not be reached (internet?).'; });
   };
   function inside(pt, poly) {
     var c = false;

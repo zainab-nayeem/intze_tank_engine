@@ -534,7 +534,7 @@ def api_zone():
         lon = sum(p[1] for p in pts) / len(pts)
     except ValueError:
         return jsonify({"error": "Give at least 3 corners as 'lat lon;lat lon;...'."}), 400
-    est = census_lookup.estimate(lat, lon, area)
+    est = census_lookup.estimate_zone(pts, area)        # WorldPop 100 m grid, else the district average
     site = loc.site_from_point(lat, lon)
     return jsonify({"area_km2": round(area, 4), "lat": round(lat, 5), "lon": round(lon, 5), "census": est,
                     "site": {"zone": site["seismic_zone"], "Z": site["seismic_zone_factor"],

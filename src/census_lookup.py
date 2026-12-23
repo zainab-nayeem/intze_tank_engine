@@ -75,6 +75,73 @@ def estimate(lat, lon, area_km2, year=2026):
                      "District average: a dense town centre can be 5-20 times higher; type the real figure if known.")}
 
 
+# ------------------------------------------------------------------ WorldPop: people counted on a 100 m grid
+# WorldPop (University of Southampton) spreads the census population over a 100 m grid using
+# satellite data on buildings, roads and land cover, so a drawn town gets its own people, not the
+# district average. The free API gives the total inside a polygon for the years 2000-2020; the 2020
+# total is grown to today with the district's growth rate. Needs the internet; if it cannot be
+# reached, the district-average estimate above is used.
+WORLDPOP_URL = "https://api.worldpop.org/v1/services/stats"
+WORLDPOP_TASK = "https://api.worldpop.org/v1/tasks/"
+WORLDPOP_YEAR = 2020
+
+
+def _get_json(url, timeout):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "intze-tank-platform/1.0 (student project)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def worldpop_total(points, timeout=20, get=None):
+    """points: [(lat, lon), ...]. Returns the 2020 population inside the polygon, or None."""
+    import time
+    import urllib.parse
+    get = get or _get_json
+    ring = [[round(lon, 6), round(lat, 6)] for lat, lon in points]
+    if ring[0] != ring[-1]:
+        ring.append(ring[0])
+    gj = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+                                                     "geometry": {"type": "Polygon", "coordinates": [ring]}}]}
+    url = (WORLDPOP_URL + "?dataset=wpgppop&year=" + str(WORLDPOP_YEAR) + "&runasync=false&geojson="
+           + urllib.parse.quote(json.dumps(gj, separators=(",", ":"))))
+    try:
+        j = get(url, timeout)
+        for _ in range(8):                          # an answer may come back as a task still running
+            if j.get("status") == "finished" and not j.get("error"):
+                return float(j["data"]["total_population"])
+            if j.get("error") or not j.get("taskid"):
+                return None
+            time.sleep(1.5)
+            j = get(WORLDPOP_TASK + j["taskid"], timeout)
+    except Exception:
+        return None
+    return None
+
+
+def estimate_zone(points, area_km2, year=PROJ_YEAR, get=None):
+    """Population of a drawn zone: WorldPop 100 m grid if reachable, else the district average."""
+    lat = sum(p[0] for p in points) / len(points)
+    lon = sum(p[1] for p in points) / len(points)
+    base = estimate(lat, lon, area_km2, year)
+    wp = worldpop_total(points, get=get)
+    if wp is None or wp <= 0:
+        if base.get("found"):
+            base["note"] += " (WorldPop 100 m population could not be reached, so the district average is used.)"
+        return base
+    d = district_at(lat, lon)
+    if d:
+        g = growth_to(d, year) / growth_to(d, WORLDPOP_YEAR)
+    else:
+        g = 1.015 ** (year - WORLDPOP_YEAR)
+    pop = wp * g
+    out = dict(base) if base.get("found") else {"found": True}
+    out.update({"population": round(pop), "source": "worldpop", "worldpop_2020": round(wp),
+                "note": (f"WorldPop 2020 (census population spread on a 100 m grid from satellite data): {wp:,.0f} people "
+                         f"inside this zone, x growth {g:.3f} to {year} = {pop:,.0f}. Check against the town's own records if you have them.")})
+    return out
+
+
 if __name__ == "__main__":
     for name, lat, lon in [("SMIT, Majitar", 27.19, 88.50), ("Siliguri", 26.72, 88.43), ("Bengaluru", 12.97, 77.59)]:
         e = estimate(lat, lon, 1.0)

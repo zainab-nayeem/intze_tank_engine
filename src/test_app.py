@@ -291,5 +291,17 @@ check("a hilltop plant is not favoured just for standing high", _j["picks"][0]["
 check("client cannot ask for a plant suggestion", c.post("/api/suggest-source", data={"csrf": "t", "data": "{}"}).status_code in (302, 403))
 check("map page offers to find or suggest the treatment plant", b"Find treatment plants near the area" in m.get("/map").data)
 
+# --- zone population: WorldPop 100 m grid, with the district average as fallback
+import census_lookup as CL
+_pts = [(27.183, 88.49), (27.183, 88.50), (27.193, 88.50), (27.193, 88.49)]
+_e = CL.estimate_zone(_pts, 1.0, get=lambda u, t: {"status": "finished", "error": False, "data": {"total_population": 4321.0}})
+check("zone population comes from the WorldPop grid when it answers", _e["source"] == "worldpop" and _e["population"] > 4321)
+def _down(u, t):
+    raise OSError("no internet")
+_e = CL.estimate_zone(_pts, 1.0, get=_down)
+check("zone population falls back to the district average without internet", _e.get("source") != "worldpop" and _e["population"] > 0
+      and "could not be reached" in _e["note"])
+check("map page can find the plant by name or locality", b"plant's name or locality" in m.get("/map").data)
+
 print(f"\n{passed} passed, {failed} failed")
 raise SystemExit(1 if failed else 0)
